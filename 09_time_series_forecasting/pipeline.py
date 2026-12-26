@@ -1,8 +1,8 @@
 """Module 09 — Time-Series Forecasting.
 
 Benchmarks classical statistical forecasters (ARIMA, SARIMAX, Holt-Winters
-exponential smoothing), Prophet and a lag-feature LightGBM model on a daily
-demand series with trend, weekly/yearly seasonality and promotions.  The split
+exponential smoothing, Theta), Prophet and a lag-feature LightGBM model on a
+daily demand series with trend, weekly/yearly seasonality and promotions.  The split
 is strictly chronological: the last 90 days are held out and never used to fit
 transformers, lags or scalers.
 """
@@ -44,8 +44,8 @@ logging.getLogger("cmdstanpy").setLevel(logging.ERROR)
 MODULE_NAME = "09_time_series_forecasting"
 TITLE = "Time-Series Forecasting"
 DESCRIPTION = (
-    "From classical ARIMA/state-space and exponential smoothing to Prophet and "
-    "gradient-boosted lag features — compared on the same chronological hold-out."
+    "From classical ARIMA/state-space, exponential smoothing and Theta to Prophet "
+    "and gradient-boosted lag features — compared on the same chronological hold-out."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -80,6 +80,16 @@ TRADEOFFS = [
         "missing_values": "No — interpolate first",
         "interpretability": "Very high (level/trend/seasonal components)",
         "key_hyperparameters": "trend, damped_trend, seasonal, seasonal_periods",
+    },
+    {
+        "algorithm": "Theta Method",
+        "production_status": "[Foundational]",
+        "training_speed": "Very fast; closed-form theta-line / SES decomposition",
+        "inference_latency": "Very low",
+        "scalability": "Univariate; strong accuracy-per-compute baseline for many series",
+        "missing_values": "No — interpolate / model missing states",
+        "interpretability": "High (theta line, seasonal decomposition, drift)",
+        "key_hyperparameters": "period, deseasonalize, difference, method",
     },
     {
         "algorithm": "Prophet",
@@ -205,9 +215,15 @@ def _recursive_forecast(
 
 
 def train_and_benchmark(data: pd.DataFrame | None = None) -> dict[str, Any]:
-    """Fit and evaluate all five forecasters on the same chronological hold-out."""
+    """Fit and evaluate all forecasters on the same chronological hold-out."""
     from prophet import Prophet
+
+    # Prophet's package import resets its logger level to INFO; keep its
+    # short-history diagnostic out of benchmark logs after importing it.
+    logging.getLogger("prophet").setLevel(logging.ERROR)
+
     from statsmodels.tsa.arima.model import ARIMA
+    from statsmodels.tsa.forecasting.theta import ThetaModel
     from statsmodels.tsa.holtwinters import ExponentialSmoothing
     from statsmodels.tsa.statespace.sarimax import SARIMAX
 
@@ -288,6 +304,17 @@ def train_and_benchmark(data: pd.DataFrame | None = None) -> dict[str, Any]:
     forecasts["Holt-Winters"] = hw_pred
     models["Holt-Winters"] = hw_fit
     rows.append({"algorithm": "Holt-Winters", "task": "forecasting", "dataset": "Synthetic Daily Demand", "production_status": "[Production Workhorse]", **regression_metrics(y_test, hw_pred), "fit_time_s": fit_time, "predict_time_s": predict_time})
+
+    # ---- Theta Method ------------------------------------------------------
+    t0 = time.perf_counter()
+    theta_fit = ThetaModel(train_series, period=7, deseasonalize=True).fit()
+    fit_time = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    theta_pred = np.asarray(theta_fit.forecast(steps=len(test)), dtype=float)
+    predict_time = time.perf_counter() - t0
+    forecasts["Theta Method"] = theta_pred
+    models["Theta Method"] = theta_fit
+    rows.append({"algorithm": "Theta Method", "task": "forecasting", "dataset": "Synthetic Daily Demand", "production_status": "[Foundational]", **regression_metrics(y_test, theta_pred), "fit_time_s": fit_time, "predict_time_s": predict_time})
 
     # ---- Prophet -----------------------------------------------------------
     try:
@@ -392,7 +419,7 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         "benchmark": to_jsonable(benchmark.to_dict(orient="records")),
         "artifacts": ["benchmark.csv", "forecasts.csv", "models.joblib", "metadata.json", "plots/forecast.png"],
         "notes": (
-            "The last 90 days are held out chronologically. ARIMA uses order (2,1,2); SARIMAX uses (1,1,1)(1,0,1,7) with promo and temperature exogenous regressors; Holt-Winters uses additive damped trend and weekly seasonality; Prophet uses weekly/yearly seasonality plus both regressors; LightGBM forecasts recursively with lags 1/7/14/28, rolling 7/14/28 statistics and calendar features. "
+            "The last 90 days are held out chronologically. ARIMA uses order (2,1,2); SARIMAX uses (1,1,1)(1,0,1,7) with promo and temperature exogenous regressors; Holt-Winters uses additive damped trend and weekly seasonality; Theta uses period-7 deseasonalisation; Prophet uses weekly/yearly seasonality plus both regressors (its informational short-history yearly-seasonality warning is suppressed in logs); LightGBM forecasts recursively with lags 1/7/14/28, rolling 7/14/28 statistics and calendar features. "
             "The LightGBM live bundle uses the full observed history to forecast future dates."
         ),
     }

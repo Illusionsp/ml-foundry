@@ -1,8 +1,8 @@
 # 02 · Probabilistic & Margin-Based Classifiers
 
-> **Production status tags:** `[Production Workhorse]` RBF SVM · `[Specialized]` Complement NB, Linear SVM, Polynomial SVM · `[Foundational]` Gaussian NB, Multinomial NB
+> **Production status tags:** `[Production Workhorse]` RBF SVM · `[Specialized]` Complement NB, Linear SVM, Polynomial SVM, Gaussian Process Classifier · `[Foundational]` Gaussian NB, Multinomial NB
 
-This module contrasts two fundamentally different ways to draw a decision boundary: **generative probabilistic** classifiers (Naive Bayes) that model $P(x \mid y)P(y)$ and invert it with Bayes' rule, and **discriminative margin-based** classifiers (SVMs) that directly learn a boundary with maximum geometric separation. Both families are benchmarked on the 569-row, 30-feature Breast Cancer Wisconsin dataset.
+This module contrasts three fundamentally different ways to draw a decision boundary: **generative probabilistic** classifiers (Naive Bayes) that model $P(x \mid y)P(y)$ and invert it with Bayes' rule, **discriminative margin-based** classifiers (SVMs) that directly learn a boundary with maximum geometric separation, and a **Bayesian non-parametric** Gaussian process classifier that places a prior over latent functions. All are benchmarked on the 569-row, 30-feature Breast Cancer Wisconsin dataset.
 
 > **Label convention:** the target follows scikit-learn — `1 = benign`, `0 = malignant`. ROC/PR/F1 treat *benign* as the positive class; read the confusion matrix for the clinical framing.
 
@@ -60,6 +60,16 @@ $$
 
 - `gamma="scale"` sets $\gamma = 1/(p \cdot \mathrm{Var}(X))$. Probabilities are obtained by **Platt scaling**: an internal 5-fold CV logistic regression is fitted to the SVM decision-function outputs (`probability=True`), which is why the pipeline is wrapped and produces calibrated-enough scores for ROC/PR/Brier.
 
+### 1.3 Gaussian Process Classifier — Bayesian kernel classification
+
+A Gaussian process defines a prior over functions $f(x)$, here with an RBF covariance $k(x,x') = \sigma_f^2\exp(-\lVert x-x'\rVert^2 / (2\ell^2))$. The latent function is mapped to class probabilities through a sigmoid link:
+
+$$
+f \sim \mathcal{GP}(0, k), \qquad P(y=1 \mid x) = \sigma(f(x)) = \frac{1}{1+e^{-f(x)}}
+$$
+
+Classification likelihoods are not Gaussian, so the posterior is approximated with the **Laplace approximation**: find the posterior mode $\hat{f}$ by Newton's method, then approximate the posterior covariance from the Hessian of the negative log-likelihood at $\hat{f}$. Predictions integrate the sigmoid over this Gaussian posterior. Kernel hyperparameters are selected by maximizing the approximate marginal likelihood. The method is **non-parametric** — it remembers the training points — and yields principled uncertainty, but fitting scales as $O(n^3)$ and prediction evaluates the kernel against all training points. On this small, clean dataset it is a useful Bayesian reference point.
+
 ---
 
 ## 2. Production status rationale
@@ -72,6 +82,7 @@ $$
 | Linear SVM | `[Specialized]` | Excels on high-dimensional sparse data (text, TF-IDF); does not output probabilities natively |
 | RBF SVM | `[Production Workhorse]` | Excellent small/medium non-linear tabular classifier with few hyperparameters and strong margin generalization |
 | Polynomial SVM | `[Specialized]` | Useful when interactions are believed to matter, but degree/C/gamma are finicky and it rarely beats RBF in practice |
+| Gaussian Process Classifier | `[Specialized]` | Principled probabilistic predictions and length-scale learning on small/medium data; $O(n^3)$ fitting and kernel memory make it unsuitable for large $n$ without sparse/variational approximations |
 
 ---
 
@@ -85,6 +96,7 @@ $$
 | Linear SVM | [Specialized] | Fast (liblinear/saga; $O(n)$ with SGD) | Low–moderate (support-vector dot product) | High for sparse/high-dimensional | No — impute first | Moderate (linear weights; Platt scaling for probabilities) | `C`, `loss`, `dual` |
 | RBF SVM | [Production Workhorse] | Moderate–high ($O(n^2)$–$O(n^3)$) | Moderate (kernel sum over support vectors) | Small/medium $n$; degrades beyond ~10⁵ rows | No — impute first | Low–moderate (kernel decision function) | `C`, `gamma`, `kernel` |
 | Polynomial SVM | [Specialized] | Moderate–high | Moderate | Small/medium $n$ | No — impute first | Low–moderate | `degree`, `C`, `gamma`, `coef0` |
+| Gaussian Process Classifier | [Specialized] | Slow ($O(n^3)$ Laplace/marginal-likelihood optimization) | Moderate (kernel sum over all training points) | Limited to small/medium $n$; sparse/variational GPs for larger data | No — impute first | Moderate (posterior uncertainty + learned kernel length-scales) | `kernel`, `optimizer`, `max_iter_predict` |
 
 ---
 
@@ -92,7 +104,7 @@ $$
 
 - **Dataset:** Breast Cancer Wisconsin — 569 samples, 30 numeric features, binary target (benign 62.7% / malignant 37.3%).
 - **Split:** stratified 80/20 (`RANDOM_STATE = 42`), 455 train / 114 test.
-- **Preprocessing (inside each `Pipeline`):** median impute → `StandardScaler` for Gaussian NB and all SVMs; median impute → `MinMaxScaler` for Multinomial and Complement NB (their likelihood requires non-negative inputs).
+- **Preprocessing (inside each `Pipeline`):** median impute → `StandardScaler` for Gaussian NB, all SVMs and the Gaussian Process Classifier; median impute → `MinMaxScaler` for Multinomial and Complement NB (their likelihood requires non-negative inputs).
 - **Metrics:** accuracy, precision, recall, F1, specificity, ROC-AUC, PR-AUC, log-loss, Brier score, fit time, predict time.
 
 ```python
@@ -120,7 +132,7 @@ benchmark.csv · models.joblib · metadata.json · predictions.csv
 plots/roc_pr.png · plots/calibration.png · plots/confusion_rbf_svm.png
 ```
 
-The live default is **RBF SVM**; all six models are served through the same 30-feature numeric input schema.
+The live default is **RBF SVM**; all seven models are served through the same 30-feature numeric input schema.
 
 ---
 
@@ -129,10 +141,11 @@ The live default is **RBF SVM**; all six models are served through the same 30-f
 - **Naive Bayes vs SVM:** on clean, low-noise, well-separated data like Breast Cancer, even Gaussian NB reaches ~0.98 ROC-AUC, while RBF/Linear SVM reach ~0.995+. The gap widens on correlated, noisy features.
 - **Calibration:** Gaussian NB is typically overconfident; SVM probabilities come from internal Platt scaling. Use the reliability diagram and Brier score (or module 10) when probabilities drive decisions.
 - **Kernel choice:** Linear and RBF SVMs are close here; Polynomial degree 3 is the slowest and most sensitive to scaling.
+- **Gaussian process classifier:** it performs close to the SVMs (~0.99 ROC-AUC) and adds explicit Bayesian uncertainty, but its cubic fit time and full-training-set prediction cost make it a small-data specialist, not a large-scale production default.
 - **Speed:** Naive Bayes fits in milliseconds; RBF SVM fitting grows super-linearly with $n$ and stores support vectors for inference.
 
 ---
 
 ## 7. Notebook
 
-`notebook.ipynb` covers EDA (feature correlations, class balance), the two preprocessing branches (standard vs min–max), the full six-model benchmark, ROC/PR curves, reliability diagrams, and a confusion-matrix/error discussion for the default RBF SVM.
+`notebook.ipynb` covers EDA (feature correlations, class balance), the two preprocessing branches (standard vs min–max), the full seven-model benchmark, ROC/PR curves, reliability diagrams, and a confusion-matrix/error discussion for the default RBF SVM.

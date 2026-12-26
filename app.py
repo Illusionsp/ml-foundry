@@ -38,15 +38,15 @@ MODULES: dict[str, dict[str, str]] = {
         "tag": "01",
         "icon": "📐",
         "title": "Linear & Generalized Linear Models",
-        "short": "OLS · Ridge · Lasso · ElasticNet · Logistic · Poisson · Tweedie",
-        "description": "Transparent linear, penalized and GLM baselines for regression, classification, counts and insurance severity.",
+        "short": "OLS · Ridge · Lasso · ElasticNet · Huber · Logistic · Poisson · Tweedie",
+        "description": "Transparent linear, robust, penalized and GLM baselines for regression, classification, counts and insurance severity.",
     },
     "02_probabilistic_and_margin": {
         "tag": "02",
         "icon": "🎯",
         "title": "Probabilistic & Margin-Based Classifiers",
-        "short": "Gaussian / Multinomial / Complement NB · Linear / RBF / Poly SVM",
-        "description": "Generative Bayes baselines against discriminative maximum-margin kernel machines on breast-cancer diagnosis.",
+        "short": "Gaussian / Multinomial / Complement NB · Linear / RBF / Poly SVM · Gaussian Process",
+        "description": "Generative Bayes baselines, maximum-margin kernel machines and Bayesian Gaussian processes on breast-cancer diagnosis.",
     },
     "03_instance_and_neighbor_models": {
         "tag": "03",
@@ -66,22 +66,22 @@ MODULES: dict[str, dict[str, str]] = {
         "tag": "05",
         "icon": "🚀",
         "title": "Production Gradient Boosting & SHAP",
-        "short": "[MODERN CORE] AdaBoost · HistGradientBoosting · XGBoost · LightGBM · CatBoost · SHAP",
+        "short": "[MODERN CORE] AdaBoost · GradientBoosting · HistGradientBoosting · XGBoost · LightGBM · CatBoost · SHAP",
         "description": "The production tabular stack on imbalanced card-fraud data, with global TreeSHAP explanations.",
     },
     "06_clustering_and_segmentation": {
         "tag": "06",
         "icon": "🔵",
         "title": "Clustering & Customer Segmentation",
-        "short": "K-Means · MiniBatch K-Means · GMM · DBSCAN · HDBSCAN · Hierarchical · Fuzzy C-Means",
-        "description": "Centroid, mixture, density, hierarchical and fuzzy partitions compared with internal validity metrics.",
+        "short": "K-Means · MiniBatch K-Means · GMM · DBSCAN · HDBSCAN · Spectral · OPTICS · Hierarchical · Fuzzy C-Means",
+        "description": "Centroid, mixture, density, spectral, ordering and fuzzy partitions compared with internal validity metrics.",
     },
     "07_dimensionality_and_manifolds": {
         "tag": "07",
         "icon": "🧬",
         "title": "Dimensionality Reduction & Manifold Learning",
-        "short": "PCA · Incremental / Kernel PCA · Truncated SVD · t-SNE · UMAP · Mutual Info",
-        "description": "Linear, kernel, sparse, neighbourhood and information-theoretic projections of 30-dimensional cancer features.",
+        "short": "PCA · Incremental / Kernel PCA · Truncated SVD · FastICA · Factor Analysis · t-SNE · UMAP · Mutual Info",
+        "description": "Linear, latent-factor, kernel, sparse, neighbourhood and information-theoretic projections of 30-dimensional cancer features.",
     },
     "08_anomaly_and_association": {
         "tag": "08",
@@ -94,8 +94,8 @@ MODULES: dict[str, dict[str, str]] = {
         "tag": "09",
         "icon": "📈",
         "title": "Time-Series Forecasting",
-        "short": "ARIMA · SARIMAX · Holt-Winters · Prophet · Lag-Feature LightGBM",
-        "description": "Classical state-space and exponential smoothing against Prophet and recursive gradient-boosted lag features.",
+        "short": "ARIMA · SARIMAX · Holt-Winters · Theta · Prophet · Lag-Feature LightGBM",
+        "description": "Classical state-space, exponential smoothing and Theta against Prophet and recursive gradient-boosted lag features.",
     },
     "10_calibration_and_meta_ensembles": {
         "tag": "10",
@@ -115,10 +115,11 @@ LIVE_MODELS: dict[str, list[str]] = {
         "Gaussian Naive Bayes",
         "Multinomial Naive Bayes",
         "Complement Naive Bayes",
+        "Gaussian Process Classifier",
     ],
     "03_instance_and_neighbor_models": ["KNN Classifier", "Radius Neighbors"],
     "04_trees_and_bagging": ["Random Forest", "Extra Trees", "Decision Tree (Gini)", "Decision Tree (Entropy)"],
-    "05_gradient_boosting_production": ["AdaBoost", "HistGradientBoosting", "XGBoost", "LightGBM", "CatBoost"],
+    "05_gradient_boosting_production": ["AdaBoost", "GradientBoosting", "HistGradientBoosting", "XGBoost", "LightGBM", "CatBoost"],
     "06_clustering_and_segmentation": ["K-Means", "MiniBatch K-Means", "Gaussian Mixture", "Fuzzy C-Means"],
     "07_dimensionality_and_manifolds": [
         "PCA + Logistic Regression",
@@ -127,6 +128,8 @@ LIVE_MODELS: dict[str, list[str]] = {
         "Truncated SVD + Logistic Regression",
         "UMAP + Logistic Regression",
         "Mutual Info + Logistic Regression",
+        "FastICA + Logistic Regression",
+        "Factor Analysis + Logistic Regression",
     ],
     "08_anomaly_and_association": ["Isolation Forest", "One-Class SVM", "Local Outlier Factor", "Elliptic Envelope"],
     "09_time_series_forecasting": ["LightGBM Forecaster"],
@@ -261,7 +264,7 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
     st.divider()
-    if st.button("♻️ Rebuild selected module", use_container_width=True):
+    if st.button("♻️ Rebuild selected module", width="stretch"):
         with st.spinner(f"Running {module_name}/pipeline.py …"):
             module = load_pipeline_module(module_name)
             module.run_pipeline(ARTIFACT_ROOT / module_name)
@@ -330,7 +333,7 @@ with tab_overview:
     st.markdown('<div class="section-title">Algorithm trade-offs</div>', unsafe_allow_html=True)
     tradeoffs = pd.DataFrame(metadata.get("tradeoffs", []))
     if len(tradeoffs):
-        st.dataframe(tradeoffs, use_container_width=True, hide_index=True, height=min(560, 64 + 36 * len(tradeoffs)))
+        st.dataframe(tradeoffs, width="stretch", hide_index=True, height=min(560, 64 + 36 * len(tradeoffs)))
     st.caption("Speed, latency, scalability and interpretability are qualitative engineering guidance; benchmark runtimes below are measured on this machine.")
 
     c1, c2 = st.columns([1.15, 1])
@@ -342,7 +345,7 @@ with tab_overview:
             snap = snap.sort_values(primary_metric, ascending=not higher_is_better, na_position="last")
         st.dataframe(
             snap.style.format({c: "{:.4f}" for c in snap.columns if pd.api.types.is_numeric_dtype(snap[c])}, na_rep="—"),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             height=min(500, 60 + 35 * len(snap)),
         )
@@ -377,7 +380,7 @@ with tab_overview:
                 title=f"Global feature attribution — {metadata.get('shap_model', 'best model')}",
             )
             fig.update_layout(height=470, margin=dict(l=10, r=10, t=50, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
 with tab_bench:
     if len(valid_metric):
@@ -399,22 +402,22 @@ with tab_bench:
             plot_bgcolor="rgba(0,0,0,0)",
             legend_title_text="",
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
 
     st.markdown('<div class="section-title">Full benchmark table</div>', unsafe_allow_html=True)
     numeric_cols = benchmark.select_dtypes(include="number").columns.tolist()
     st.dataframe(
         benchmark.style.format({c: "{:.4f}" for c in numeric_cols}, na_rep="—"),
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         height=min(620, 60 + 35 * len(benchmark)),
     )
 
     dl1, dl2, dl3 = st.columns(3)
-    dl1.download_button("⬇️ benchmark.csv", bench_path.read_bytes(), file_name=f"{module_name}_benchmark.csv", mime="text/csv", use_container_width=True)
-    dl2.download_button("⬇️ metadata.json", meta_path.read_bytes(), file_name=f"{module_name}_metadata.json", mime="application/json", use_container_width=True)
+    dl1.download_button("⬇️ benchmark.csv", bench_path.read_bytes(), file_name=f"{module_name}_benchmark.csv", mime="text/csv", width="stretch")
+    dl2.download_button("⬇️ metadata.json", meta_path.read_bytes(), file_name=f"{module_name}_metadata.json", mime="application/json", width="stretch")
     if (ARTIFACT_ROOT / module_name / "predictions.csv").exists():
-        dl3.download_button("⬇️ predictions.csv", (ARTIFACT_ROOT / module_name / "predictions.csv").read_bytes(), file_name=f"{module_name}_predictions.csv", mime="text/csv", use_container_width=True)
+        dl3.download_button("⬇️ predictions.csv", (ARTIFACT_ROOT / module_name / "predictions.csv").read_bytes(), file_name=f"{module_name}_predictions.csv", mime="text/csv", width="stretch")
 
     extras_written = False
     if module_name == "05_gradient_boosting_production":
@@ -422,7 +425,7 @@ with tab_bench:
         shap_imp = pd.DataFrame(metadata.get("shap_importance", []))
         if len(shap_imp):
             shap_imp["feature"] = shap_imp["feature"].str.replace("num__", "", regex=False).str.replace("cat__", "", regex=False)
-            st.dataframe(shap_imp.rename(columns={"mean_abs_shap": "mean_abs_shap"}).style.format({"mean_abs_shap": "{:.5f}"}), use_container_width=True, hide_index=True)
+            st.dataframe(shap_imp.rename(columns={"mean_abs_shap": "mean_abs_shap"}).style.format({"mean_abs_shap": "{:.5f}"}), width="stretch", hide_index=True)
             extras_written = True
         if metadata.get("shap_error"):
             st.warning(f"SHAP fallback note: {metadata['shap_error']}")
@@ -432,13 +435,13 @@ with tab_bench:
             st.markdown(f"**{rule_name}**")
             rules = pd.DataFrame(rows)
             if len(rules):
-                st.dataframe(rules.style.format({"support": "{:.4f}", "confidence": "{:.4f}", "lift": "{:.3f}"}), use_container_width=True, hide_index=True)
+                st.dataframe(rules.style.format({"support": "{:.4f}", "confidence": "{:.4f}", "lift": "{:.3f}"}), width="stretch", hide_index=True)
                 extras_written = True
     if module_name == "10_calibration_and_meta_ensembles":
         st.markdown('<div class="section-title">Platt vs Isotonic (Brier score / log-loss)</div>', unsafe_allow_html=True)
         calib = pd.DataFrame(metadata.get("calibration_comparison", []))
         if len(calib):
-            st.dataframe(calib.style.format({c: "{:.4f}" for c in calib.select_dtypes("number").columns}), use_container_width=True, hide_index=True)
+            st.dataframe(calib.style.format({c: "{:.4f}" for c in calib.select_dtypes("number").columns}), width="stretch", hide_index=True)
             extras_written = True
         conformal = metadata.get("conformal", {})
         st.markdown(
@@ -456,7 +459,7 @@ with tab_bench:
             cols = st.columns(2)
             for col, plot_file in zip(cols, pair):
                 with col:
-                    st.image(str(plot_file), caption=plot_file.stem.replace("_", " ").title(), use_container_width=True)
+                    st.image(str(plot_file), caption=plot_file.stem.replace("_", " ").title(), width="stretch")
     else:
         st.caption("No diagnostic plots have been written for this module.")
     if not extras_written:
@@ -514,7 +517,7 @@ with tab_live:
                             format="%.4f",
                             key=key,
                         )
-        submitted = st.form_submit_button("⚡ Run live prediction", type="primary", use_container_width=True)
+        submitted = st.form_submit_button("⚡ Run live prediction", type="primary", width="stretch")
 
     if submitted and fields:
         try:
@@ -567,12 +570,12 @@ with tab_live:
                 fig = px.line(fc, x="date", y="forecast", markers=True, title=f"Recursive LightGBM forecast — next {details.get('horizon')} days", labels={"date": "Date", "forecast": "Forecast"})
                 fig.update_traces(line_color="#2563eb", line_width=2.4)
                 fig.update_layout(height=380, margin=dict(l=10, r=10, t=50, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                st.plotly_chart(fig, use_container_width=True)
-                st.dataframe(fc.style.format({"forecast": "{:.3f}"}), use_container_width=True, hide_index=True)
+                st.plotly_chart(fig, width="stretch")
+                st.dataframe(fc.style.format({"forecast": "{:.3f}"}), width="stretch", hide_index=True)
 
             if details.get("membership"):
                 mem = pd.DataFrame([{"cluster": k, "membership": v} for k, v in details["membership"].items()])
-                st.dataframe(mem.style.format({"membership": "{:.3f}"}), use_container_width=True, hide_index=True)
+                st.dataframe(mem.style.format({"membership": "{:.3f}"}), width="stretch", hide_index=True)
 
             with st.expander("Raw prediction details"):
                 st.json(result)
@@ -587,7 +590,7 @@ with tab_artifacts:
     for path in sorted(base.rglob("*")):
         if path.is_file():
             rows.append({"file": str(path.relative_to(base)), "size_kb": round(path.stat().st_size / 1024, 1), "modified": pd.Timestamp(path.stat().st_mtime, unit="s").strftime("%Y-%m-%d %H:%M:%S")})
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
     st.markdown("**Re-run from a terminal**")
     st.code(f"python {module_name}/pipeline.py\n# or run everything:\nstreamlit run app.py", language="bash")
     st.markdown("**Module README**")

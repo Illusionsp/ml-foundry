@@ -1,8 +1,8 @@
 """Module 02 — Probabilistic and Margin-Based Classifiers.
 
 Side-by-side benchmark of Gaussian, Multinomial and Complement Naive Bayes
-against Linear, RBF and Polynomial Support Vector Machines on the Wisconsin
-Diagnostic Breast Cancer dataset.  Each estimator gets its own preprocessing
+against Linear, RBF, Polynomial Support Vector Machines and a Gaussian Process
+Classifier on the Wisconsin Diagnostic Breast Cancer dataset.  Each estimator gets its own preprocessing
 pipeline so likelihood assumptions (non-negative features for Multinomial NB)
 and margin geometry (standardised features for SVMs) are respected without
 leakage.
@@ -19,6 +19,8 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
+from sklearn.gaussian_process import GaussianProcessClassifier
+from sklearn.gaussian_process.kernels import RBF
 from sklearn.impute import SimpleImputer
 from sklearn.model_selection import train_test_split
 from sklearn.naive_bayes import ComplementNB, GaussianNB, MultinomialNB
@@ -110,6 +112,16 @@ TRADEOFFS = [
         "interpretability": "Low–moderate",
         "key_hyperparameters": "degree, C, gamma, coef0",
     },
+    {
+        "algorithm": "Gaussian Process Classifier",
+        "production_status": "[Specialized]",
+        "training_speed": "Slow; kernel hyperparameter optimisation is O(n³)",
+        "inference_latency": "Moderate (kernel against all training points)",
+        "scalability": "Limited to small/medium n; sparse/variational GPs for larger data",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate (posterior uncertainty + learned kernel length-scales)",
+        "key_hyperparameters": "kernel, optimizer, max_iter_predict",
+    },
 ]
 
 
@@ -164,7 +176,7 @@ def preprocess(
 def train_and_benchmark(
     data: tuple[pd.DataFrame, pd.Series] | None = None,
 ) -> dict[str, Any]:
-    """Train and benchmark all six probabilistic and margin classifiers."""
+    """Train and benchmark all probabilistic and margin classifiers."""
     X, y = data or load_data()
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, stratify=y, random_state=RANDOM_STATE
@@ -177,6 +189,12 @@ def train_and_benchmark(
         ("Linear SVM", SVC(kernel="linear", C=1.0, probability=True, random_state=RANDOM_STATE), "standard", "[Specialized]"),
         ("RBF SVM", SVC(kernel="rbf", C=1.0, gamma="scale", probability=True, random_state=RANDOM_STATE), "standard", "[Production Workhorse]"),
         ("Polynomial SVM", SVC(kernel="poly", degree=3, C=1.0, gamma="scale", coef0=0.0, probability=True, random_state=RANDOM_STATE), "standard", "[Specialized]"),
+        (
+            "Gaussian Process Classifier",
+            GaussianProcessClassifier(kernel=1.0 * RBF(1.0), random_state=RANDOM_STATE),
+            "standard",
+            "[Specialized]",
+        ),
     ]
 
     rows: list[dict[str, Any]] = []

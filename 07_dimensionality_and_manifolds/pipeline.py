@@ -1,7 +1,8 @@
 """Module 07 — Dimensionality Reduction and Manifold Learning.
 
-Compares PCA, Incremental PCA, Kernel PCA, Truncated SVD, t-SNE, UMAP and
-Mutual-Information feature selection on the 30-feature breast-cancer dataset.
+Compares PCA, Incremental PCA, Kernel PCA, Truncated SVD, FastICA, Factor
+Analysis, t-SNE, UMAP and Mutual-Information feature selection on the
+30-feature breast-cancer dataset.
 Supervised downstream accuracy uses a leakage-safe Logistic Regression trained
 on training embeddings; trustworthiness measures local-neighbourhood fidelity.
 t-SNE is transductive, so its downstream score is cross-validated on the
@@ -21,7 +22,7 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
-from sklearn.decomposition import PCA, IncrementalPCA, KernelPCA, TruncatedSVD
+from sklearn.decomposition import PCA, FactorAnalysis, FastICA, IncrementalPCA, KernelPCA, TruncatedSVD
 from sklearn.feature_selection import SelectKBest, mutual_info_classif
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
@@ -49,8 +50,8 @@ warnings.filterwarnings("ignore")
 MODULE_NAME = "07_dimensionality_and_manifolds"
 TITLE = "Dimensionality Reduction & Manifold Learning"
 DESCRIPTION = (
-    "Linear projections, kernel methods, sparse SVD, neighbourhood embeddings "
-    "and information-theoretic feature selection for high-dimensional tabular data."
+    "Linear and latent-factor projections, kernel methods, sparse SVD, neighbourhood "
+    "embeddings and information-theoretic feature selection for high-dimensional tabular data."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -95,6 +96,26 @@ TRADEOFFS = [
         "missing_values": "No — impute first",
         "interpretability": "High (latent factors, loadings)",
         "key_hyperparameters": "n_components, algorithm, n_iter",
+    },
+    {
+        "algorithm": "FastICA",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast; iterative fixed-point independent component estimation",
+        "inference_latency": "Microseconds (linear unmixing matrix)",
+        "scalability": "High; converges best after standardisation and whitening",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate (independent latent components; sign/order ambiguous)",
+        "key_hyperparameters": "n_components, whiten, max_iter, tol, fun",
+    },
+    {
+        "algorithm": "Factor Analysis",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast; iterative EM / SVD factor extraction",
+        "inference_latency": "Microseconds",
+        "scalability": "High; scales with p² and latent dimension",
+        "missing_values": "No — impute first",
+        "interpretability": "High (Gaussian latent factors + noise variance)",
+        "key_hyperparameters": "n_components, svd_method, max_iter, rotation",
     },
     {
         "algorithm": "t-SNE",
@@ -208,6 +229,8 @@ def train_and_benchmark(
         ("Incremental PCA", IncrementalPCA(n_components=10, batch_size=64), "[Production Workhorse]"),
         ("Kernel PCA", KernelPCA(n_components=10, kernel="rbf", gamma=0.02, random_state=RANDOM_STATE), "[Specialized]"),
         ("Truncated SVD", TruncatedSVD(n_components=10, random_state=RANDOM_STATE), "[Production Workhorse]"),
+        ("FastICA", FastICA(n_components=10, whiten="unit-variance", max_iter=500, random_state=RANDOM_STATE), "[Specialized]"),
+        ("Factor Analysis", FactorAnalysis(n_components=10, random_state=RANDOM_STATE), "[Specialized]"),
     ]:
         t0 = time.perf_counter()
         reducer.fit(X_tr)
@@ -445,7 +468,7 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         "tradeoffs": TRADEOFFS,
         "benchmark": to_jsonable(benchmark.to_dict(orient="records")),
         "top_mutual_information": to_jsonable(results["mi_scores"].head(15).to_dict(orient="records")),
-        "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "mutual_info_scores.csv", "plots/roc_pr.png", "plots/mutual_info.png", "plots/pca_projection.png", "plots/t-sne_projection.png", "plots/umap_projection.png"],
+        "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "mutual_info_scores.csv", "plots/roc_pr.png", "plots/mutual_info.png", "plots/pca_projection.png", "plots/fastica_projection.png", "plots/factor_analysis_projection.png", "plots/t-sne_projection.png", "plots/umap_projection.png"],
         "notes": (
             "The live model is PCA(10) + Logistic Regression. "
             "t-SNE is transductive: it has no transform for unseen data, so its downstream score is 5-fold CV on the training embedding and it is unsuitable as a production feature transform. "

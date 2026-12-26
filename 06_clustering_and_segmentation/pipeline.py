@@ -1,7 +1,7 @@
 """Module 06 — Clustering and Customer Segmentation.
 
-Benchmarks centroid, distribution, density, hierarchical and fuzzy clustering
-on a synthetic customer-segmentation dataset with five uneven clusters plus
+Benchmarks centroid, distribution, density, hierarchical, graph, ordering and
+fuzzy clustering on a synthetic customer-segmentation dataset with five uneven clusters plus
 background noise.  All numeric features are median-imputed and standardised
 inside a Pipeline fitted on the full clustering sample (there is no target, so
 there is no supervised leakage; the same fitted preprocessor is reused for live
@@ -18,7 +18,7 @@ from typing import Any
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.cluster import DBSCAN, HDBSCAN, AgglomerativeClustering, KMeans, MiniBatchKMeans
+from sklearn.cluster import DBSCAN, HDBSCAN, OPTICS, AgglomerativeClustering, KMeans, MiniBatchKMeans, SpectralClustering
 from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
 from sklearn.impute import SimpleImputer
@@ -42,8 +42,8 @@ from utils import (
 MODULE_NAME = "06_clustering_and_segmentation"
 TITLE = "Clustering & Customer Segmentation"
 DESCRIPTION = (
-    "Unsupervised structure discovery: centroid, mixture, density, hierarchical "
-    "and fuzzy partitions compared with internal validity metrics."
+    "Unsupervised structure discovery: centroid, mixture, density, hierarchical, "
+    "graph and fuzzy partitions compared with internal validity metrics."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -110,6 +110,26 @@ TRADEOFFS = [
         "key_hyperparameters": "n_clusters, linkage, distance_threshold, metric",
     },
     {
+        "algorithm": "Spectral Clustering",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate; sparse graph + eigendecomposition",
+        "inference_latency": "No native predict; assign new points to nearest cluster or use Nyström",
+        "scalability": "Limited to small/medium n; memory grows with neighbourhood graph",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate (graph-cut clusters; affinity construction matters)",
+        "key_hyperparameters": "n_clusters, affinity, n_neighbors, assign_labels, gamma",
+    },
+    {
+        "algorithm": "OPTICS",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate; ordering + reachability plot",
+        "inference_latency": "No native predict; use cluster_dbscan-style assignment via a fitted model",
+        "scalability": "Moderate; variable-density clusters, neighbourhood search",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate–high (reachability plot exposes density structure)",
+        "key_hyperparameters": "min_samples, xi, min_cluster_size, max_eps",
+    },
+    {
         "algorithm": "Fuzzy C-Means",
         "production_status": "[Specialized]",
         "training_speed": "Fast (fuzzy membership updates)",
@@ -156,6 +176,8 @@ def _make_estimators() -> list[tuple[str, Any, str]]:
         ("Gaussian Mixture", GaussianMixture(n_components=5, covariance_type="full", reg_covar=1e-4, n_init=3, random_state=RANDOM_STATE), "[Production Workhorse]"),
         ("DBSCAN", DBSCAN(eps=0.15, min_samples=10, n_jobs=-1), "[Specialized]"),
         ("HDBSCAN", HDBSCAN(min_cluster_size=30, min_samples=10, cluster_selection_method="eom", copy=True), "[Specialized]"),
+        ("Spectral Clustering", SpectralClustering(n_clusters=5, affinity="nearest_neighbors", n_neighbors=15, assign_labels="kmeans", random_state=RANDOM_STATE), "[Specialized]"),
+        ("OPTICS", OPTICS(min_samples=10, xi=0.05, min_cluster_size=0.05, n_jobs=1), "[Specialized]"),
         ("Agglomerative (Hierarchical)", AgglomerativeClustering(n_clusters=5, linkage="ward"), "[Foundational]"),
         ("Fuzzy C-Means", FuzzyCMeans(n_clusters=5, m=2.0, max_iter=150, random_state=RANDOM_STATE), "[Specialized]"),
     ]

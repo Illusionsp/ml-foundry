@@ -1,7 +1,7 @@
 """Module 05 — Production Gradient Boosting & SHAP Explainability. [MODERN CORE]
 
-Benchmarks AdaBoost, HistGradientBoosting, XGBoost, LightGBM and CatBoost on
-an imbalanced card-fraud dataset, then explains the strongest boosted model
+Benchmarks AdaBoost, classic GradientBoosting, HistGradientBoosting, XGBoost,
+LightGBM and CatBoost on an imbalanced card-fraud dataset, then explains the strongest boosted model
 with TreeSHAP.  All models share the same leakage-safe ColumnTransformer and
 the same train/test split; class imbalance is handled with balanced class
 weights / ``scale_pos_weight``.
@@ -19,7 +19,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import AdaBoostClassifier, HistGradientBoostingClassifier
+from sklearn.ensemble import AdaBoostClassifier, GradientBoostingClassifier, HistGradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
@@ -47,8 +47,8 @@ warnings.filterwarnings("ignore", category=UserWarning)
 MODULE_NAME = "05_gradient_boosting_production"
 TITLE = "Production Gradient Boosting & SHAP"
 DESCRIPTION = (
-    "[MODERN CORE] The production tabular stack: AdaBoost, HistGradientBoosting, "
-    "XGBoost, LightGBM and CatBoost on imbalanced fraud data, with TreeSHAP explanations."
+    "[MODERN CORE] The production tabular stack: AdaBoost, classic GradientBoosting, "
+    "HistGradientBoosting, XGBoost, LightGBM and CatBoost on imbalanced fraud data, with TreeSHAP explanations."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -63,6 +63,16 @@ TRADEOFFS = [
         "missing_values": "No (sklearn) — impute first",
         "interpretability": "Moderate (stump ensemble, feature importance)",
         "key_hyperparameters": "n_estimators, learning_rate, estimator depth",
+    },
+    {
+        "algorithm": "GradientBoosting",
+        "production_status": "[Foundational]",
+        "training_speed": "Moderate; exact splits, sequential stagewise fitting",
+        "inference_latency": "Low",
+        "scalability": "Moderate; fine for small/medium datasets, prefer HistGBM for large n",
+        "missing_values": "No (sklearn) — impute first",
+        "interpretability": "Moderate–high (TreeSHAP, staged feature importance)",
+        "key_hyperparameters": "n_estimators, learning_rate, max_depth, subsample, max_features",
     },
     {
         "algorithm": "HistGradientBoosting",
@@ -170,7 +180,7 @@ def preprocess(
 
 
 def _make_estimators(scale_pos_weight: float) -> list[tuple[str, Any, str]]:
-    """Build the five boosting estimators with imbalance-aware settings."""
+    """Build the boosting estimators with imbalance-aware settings where available."""
     from catboost import CatBoostClassifier
     from lightgbm import LGBMClassifier
     from xgboost import XGBClassifier
@@ -182,6 +192,17 @@ def _make_estimators(scale_pos_weight: float) -> list[tuple[str, Any, str]]:
                 estimator=DecisionTreeClassifier(max_depth=2, class_weight="balanced", random_state=RANDOM_STATE),
                 n_estimators=200,
                 learning_rate=0.5,
+                random_state=RANDOM_STATE,
+            ),
+            "[Foundational]",
+        ),
+        (
+            "GradientBoosting",
+            GradientBoostingClassifier(
+                n_estimators=200,
+                learning_rate=0.05,
+                max_depth=3,
+                subsample=0.8,
                 random_state=RANDOM_STATE,
             ),
             "[Foundational]",
@@ -340,7 +361,7 @@ def train_and_benchmark(
     default_model = str(benchmark.sort_values(["pr_auc", "roc_auc"], ascending=False).iloc[0]["algorithm"])
 
     # Explain the strongest gradient-boosted model with TreeSHAP.
-    shap_candidates = [m for m in ["CatBoost", "XGBoost", "LightGBM", "HistGradientBoosting", "AdaBoost"] if m in models]
+    shap_candidates = [m for m in ["CatBoost", "XGBoost", "LightGBM", "HistGradientBoosting", "GradientBoosting", "AdaBoost"] if m in models]
     shap_model = default_model if default_model in shap_candidates else shap_candidates[0]
     shap_error: str | None = None
     shap_importance: pd.DataFrame | None = None

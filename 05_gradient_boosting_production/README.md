@@ -1,8 +1,8 @@
 # 05 · Production Gradient Boosting & SHAP Explainability `[MODERN CORE]`
 
-> **Production status tags:** `[Production Workhorse]` HistGradientBoosting, XGBoost, LightGBM, CatBoost · `[Specialized]` SHAP / TreeSHAP · `[Foundational]` AdaBoost
+> **Production status tags:** `[Production Workhorse]` HistGradientBoosting, XGBoost, LightGBM, CatBoost · `[Specialized]` SHAP / TreeSHAP · `[Foundational]` AdaBoost, GradientBoosting
 
-Gradient boosted decision trees are the default winning family on structured/tabular data. This module benchmarks the four production boosters — scikit-learn's **HistGradientBoosting**, **XGBoost**, **LightGBM** and **CatBoost** — alongside the classic **AdaBoost** on an imbalanced card-fraud dataset (~2.4% fraud), then explains the strongest model globally and locally with **TreeSHAP**.
+Gradient boosted decision trees are the default winning family on structured/tabular data. This module benchmarks the four production boosters — scikit-learn's **HistGradientBoosting**, **XGBoost**, **LightGBM** and **CatBoost** — alongside scikit-learn's classic **GradientBoosting** and **AdaBoost** on an imbalanced card-fraud dataset (~2.4% fraud), then explains the strongest model globally and locally with **TreeSHAP**.
 
 ---
 
@@ -39,6 +39,7 @@ with leaf weights shrunk by $\lambda$ (L2 regularization). XGBoost, LightGBM and
 | Algorithm | What makes it distinct | Key regularization |
 |---|---|---|
 | **AdaBoost** | Reweights misclassified samples after each stump; final prediction is a weighted vote of weak learners. Minimizes **exponential loss** $\sum_i \exp(-y_i F(x_i))$ (with $y_i \in \{-1,+1\}$). | Number of estimators, learning rate, weak-learner depth |
+| **GradientBoosting** | Classic scikit-learn stagewise gradient boosting with exact split search and shrinkage; the reference implementation for understanding boosting before histogram/GPU optimizations. | `n_estimators`, `learning_rate`, `max_depth`, `subsample`, `max_features` |
 | **HistGradientBoosting** | Histogram-based split finding (discretizes features into ≤255 bins) with native NaN handling and Leaf-wise growth; scikit-learn implementation, single dependency | `max_leaf_nodes`, `l2_regularization`, `min_samples_leaf`, `max_iter` |
 | **XGBoost** | Second-order Taylor approximation, regularized objective $\sum_i \ell(y_i,\hat{y}_i) + \sum_m \Omega(h_m)$ with $\Omega(h) = \gamma T + \tfrac{1}{2}\lambda\lVert w\rVert^2 + \alpha\lVert w\rVert_1$; `hist` tree method; native missing values; dtype-aware | `max_depth`, `min_child_weight`, `reg_lambda`, `reg_alpha`, `subsample`, `colsample_bytree` |
 | **LightGBM** | **Leaf-wise** (best-first) tree growth and histogram binning; Gradient-based One-Side Sampling (GOSS) and Exclusive Feature Bundling (EFB) for speed/memory; native categorical features | `num_leaves`, `min_child_samples`, `reg_lambda`, `colsample_bytree`, `subsample` |
@@ -46,7 +47,8 @@ with leaf weights shrunk by $\lambda$ (L2 regularization). XGBoost, LightGBM and
 
 **Why class imbalance matters here:** with ~2.4% fraud, plain log-loss lets the model buy accuracy by predicting "not fraud". Each package uses its own corrective mechanism:
 
-- AdaBoost / HistGradientBoosting: `class_weight="balanced"` (sklearn).
+- AdaBoost: `class_weight="balanced"` on the base tree; HistGradientBoosting: `class_weight="balanced"` (sklearn).
+- GradientBoosting: scikit-learn's classic estimator has no `class_weight` parameter, so it is benchmarked as an **unweighted** baseline (its threshold-0.5 recall is naturally lower).
 - XGBoost: `scale_pos_weight = n_negative / n_positive` scales positive gradients; this effectively turns the objective into a cost-sensitive log-loss.
 - LightGBM: `class_weight="balanced"`.
 - CatBoost: `auto_class_weights="Balanced"`.
@@ -78,6 +80,7 @@ The benchmark computes TreeSHAP on up to 400 test observations using the best PR
 | Algorithm | Status | Why |
 |---|---|---|
 | AdaBoost | `[Foundational]` | Historically pivotal; sensitive to noisy labels and outliers because misclassified points get exponentially increasing weight. Good for clean binary problems and teaching ensembling |
+| GradientBoosting | `[Foundational]` | The classic textbook gradient-boosting implementation with exact splits; slower and less feature-rich than HistGBM/packages, but transparent, dependency-light and an essential reference baseline |
 | HistGradientBoosting | `[Production Workhorse]` | Native scikit-learn, no extra dependency, native NaN, fast histogram splits; excellent when a single library/toolchain is valued |
 | XGBoost | `[Production Workhorse]` | Battle-tested, strong regularization, mature serving ecosystem (GPU, distributed, DMatrix, ONNX), TreeSHAP-friendly |
 | LightGBM | `[Production Workhorse]` | Fastest training/memory profile on wide/large data via leaf-wise growth and EFB; great for low-latency serving and forecasting |
@@ -91,6 +94,7 @@ The benchmark computes TreeSHAP on up to 400 test observations using the best PR
 | Algorithm | Status | Training speed | Inference latency | Scalability | Missing values | Interpretability | Key hyperparameters |
 |---|---|---|---|---|---|---|---|
 | AdaBoost | [Foundational] | Fast for shallow stumps; sequential | Low–moderate (sum of weak learners) | Moderate; sensitive to label noise/outliers | No (sklearn) — impute first | Moderate (stump ensemble, feature importance) | `n_estimators`, `learning_rate`, estimator depth |
+| GradientBoosting | [Foundational] | Moderate; exact splits, sequential stagewise fitting | Low | Moderate; fine for small/medium datasets, prefer HistGBM for large $n$ | No (sklearn) — impute first | Moderate–high (TreeSHAP, staged feature importance) | `n_estimators`, `learning_rate`, `max_depth`, `subsample`, `max_features` |
 | HistGradientBoosting | [Production Workhorse] | Very fast (histogram bins, native NaN) | Low | Excellent on CPU; millions of rows | Native support in scikit-learn (shared pipeline still imputes for comparability) | Moderate (TreeSHAP, permutation importance) | `max_iter`, `learning_rate`, `max_leaf_nodes`, `l2_regularization` |
 | XGBoost | [Production Workhorse] | Fast (`hist` tree method, multi-threaded) | Very low | Excellent; GPU, distributed, out-of-core | Native (default direction) | Moderate–high (TreeSHAP first-class) | `n_estimators`, `max_depth`, `learning_rate`, `subsample`, `colsample_bytree`, `scale_pos_weight` |
 | LightGBM | [Production Workhorse] | Extremely fast (leaf-wise, histogram) | Very low | Excellent; large data, GPU, distributed | Native | Moderate–high (TreeSHAP, split gain) | `n_estimators`, `num_leaves`, `learning_rate`, `min_child_samples`, `class_weight` |
@@ -109,6 +113,7 @@ The benchmark computes TreeSHAP on up to 400 test observations using the best PR
 | Algorithm | Settings |
 |---|---|
 | AdaBoost | `DecisionTreeClassifier(max_depth=2, class_weight="balanced")`, `n_estimators=200`, `learning_rate=0.5` |
+| GradientBoosting | `n_estimators=200`, `learning_rate=0.05`, `max_depth=3`, `subsample=0.8` (unweighted baseline) |
 | HistGradientBoosting | `max_iter=300`, `learning_rate=0.05`, `max_leaf_nodes=31`, `l2_regularization=1.0`, `class_weight="balanced"`, no early stopping |
 | XGBoost | `n_estimators=300`, `max_depth=4`, `learning_rate=0.05`, `subsample=0.8`, `colsample_bytree=0.8`, `min_child_weight=2`, `reg_lambda=1`, `scale_pos_weight=n_neg/n_pos`, `tree_method="hist"` |
 | LightGBM | `n_estimators=300`, `learning_rate=0.05`, `num_leaves=31`, `min_child_samples=20`, `subsample=0.8` (`subsample_freq=1`), `colsample_bytree=0.8`, `class_weight="balanced"` |
@@ -139,7 +144,7 @@ plots/shap_summary.png
 plots/shap_importance.png
 ```
 
-Live prediction accepts the 12 transaction fields and can be run with any of the five fitted boosters. Expected top SHAP drivers: `ratio_to_median` and `transaction_amount` (amount anomalies), `hour` (late-night activity), `foreign_transaction`, `merchant_category` (crypto/gambling/online) and `device_risk_score`/`distance_from_home` (missing values are informative too).
+Live prediction accepts the 12 transaction fields and can be run with any of the six fitted boosters. Expected top SHAP drivers: `ratio_to_median` and `transaction_amount` (amount anomalies), `hour` (late-night activity), `foreign_transaction`, `merchant_category` (crypto/gambling/online) and `device_risk_score`/`distance_from_home` (missing values are informative too).
 
 ---
 
@@ -148,11 +153,11 @@ Live prediction accepts the 12 transaction fields and can be run with any of the
 - **Trees and missing values:** XGBoost, LightGBM, CatBoost and HistGradientBoosting learn a default branch direction for missing values; the shared imputer means missingness itself is not used as a signal here. In a real fraud system, consider *adding missing-indicator features* or letting CatBoost/LightGBM handle NaNs natively.
 - **Imbalance and thresholds:** PR-AUC measures ranking quality. For deployment, pick an operating threshold from the precision–recall curve using the expected cost of false positives vs false negatives (e.g., manual review cost vs fraud loss).
 - **Calibration:** class weighting deliberately distorts probability scale. If scores feed a decision engine or cost model, recalibrate (module 10).
-- **Speed vs accuracy:** CatBoost and XGBoost are typically strongest here; LightGBM and HistGradientBoosting are close and faster. Differences of 0.005 PR-AUC on 2,400 test rows with ~58 frauds are within noise — validate with repeated CV before declaring a winner.
+- **Speed vs accuracy:** CatBoost and XGBoost are typically strongest here; LightGBM and HistGradientBoosting are close and faster. Classic GradientBoosting is a useful unweighted reference but lacks the imbalance weighting and histogram speedups of the production boosters. Differences of 0.005 PR-AUC on 2,400 test rows with ~58 frauds are within noise — validate with repeated CV before declaring a winner.
 - **Responsible explanations:** TreeSHAP explains the model, not causality. Correlated features (e.g., `transaction_amount` and `ratio_to_median`) share credit in ways that depend on tree structure. Pair SHAP with domain review and monitor feature drift in production.
 
 ---
 
 ## 7. Notebook
 
-`notebook.ipynb` covers EDA on the fraud dataset (class imbalance, time-of-day and category fraud rates), preprocessing checks, the five-model benchmark, ROC/PR curves on the imbalanced test set, calibration curves, confusion matrix at threshold 0.5, the TreeSHAP global importance and beeswarm summary, and a threshold-sweep analysis showing the precision–recall trade-off.
+`notebook.ipynb` covers EDA on the fraud dataset (class imbalance, time-of-day and category fraud rates), preprocessing checks, the six-model benchmark, ROC/PR curves on the imbalanced test set, calibration curves, confusion matrix at threshold 0.5, the TreeSHAP global importance and beeswarm summary, and a threshold-sweep analysis showing the precision–recall trade-off.

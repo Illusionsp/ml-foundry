@@ -1,6 +1,6 @@
 """Module 01 — Linear and Generalized Linear Models.
 
-Benchmarks OLS, Ridge, Lasso, ElasticNet (California Housing regression),
+Benchmarks OLS, Ridge, Lasso, ElasticNet, Huber (California Housing regression),
 Logistic Regression (synthetic credit default) and Poisson/Tweedie GLMs
 (synthetic insurance claims).  All preprocessing lives inside sklearn
 Pipelines / ColumnTransformers so that imputers, scalers and encoders are fit
@@ -21,6 +21,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import (
     ElasticNet,
+    HuberRegressor,
     Lasso,
     LinearRegression,
     LogisticRegression,
@@ -98,6 +99,16 @@ TRADEOFFS = [
         "missing_values": "No — impute first",
         "interpretability": "High (sparse, grouped selection)",
         "key_hyperparameters": "alpha, l1_ratio",
+    },
+    {
+        "algorithm": "Huber Regression",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast (iteratively reweighted least squares / L-BFGS)",
+        "inference_latency": "Microseconds",
+        "scalability": "High; robust when outliers or heavy tails contaminate targets",
+        "missing_values": "No — impute first",
+        "interpretability": "High (linear coefficients with outlier down-weighting)",
+        "key_hyperparameters": "epsilon, alpha, max_iter",
     },
     {
         "algorithm": "Logistic Regression",
@@ -241,7 +252,7 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     predictions: dict[str, Any] = {}
 
-    # ---- Regression: OLS, Ridge, Lasso, ElasticNet ------------------------
+    # ---- Regression: OLS, Ridge, Lasso, ElasticNet, Huber ----------------
     X_h, y_h = data["housing"]
     X_h_tr, X_h_te, y_h_tr, y_h_te = train_test_split(
         X_h, y_h, test_size=0.2, random_state=RANDOM_STATE
@@ -255,6 +266,7 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
             ElasticNet(alpha=0.01, l1_ratio=0.5, max_iter=10_000, random_state=RANDOM_STATE),
             "[Production Workhorse]",
         ),
+        ("Huber Regression", HuberRegressor(epsilon=1.35, alpha=0.0001, max_iter=1000), "[Specialized]"),
     ]
     housing_preds: dict[str, np.ndarray] = {}
     for name, estimator, status in housing_estimators:

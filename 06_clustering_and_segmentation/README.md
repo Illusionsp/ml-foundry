@@ -1,8 +1,8 @@
 # 06 · Clustering & Customer Segmentation
 
-> **Production status tags:** `[Production Workhorse]` K-Means, MiniBatch K-Means, Gaussian Mixture Model · `[Specialized]` DBSCAN, HDBSCAN, Fuzzy C-Means · `[Foundational]` Agglomerative (Hierarchical)
+> **Production status tags:** `[Production Workhorse]` K-Means, MiniBatch K-Means, Gaussian Mixture Model · `[Specialized]` DBSCAN, HDBSCAN, Spectral Clustering, OPTICS, Fuzzy C-Means · `[Foundational]` Agglomerative (Hierarchical)
 
-Clustering is unsupervised structure discovery: given only features $x_1, \dots, x_n$, partition them (or score their membership) so that points in the same group are more similar than points in different groups. There is no single objective every algorithm optimizes, so this module benchmarks seven methods on the classic customer-segmentation geometry (annual income vs spending score, five well-separated segments plus background noise) using **internal validity metrics** and a PCA projection.
+Clustering is unsupervised structure discovery: given only features $x_1, \dots, x_n$, partition them (or score their membership) so that points in the same group are more similar than points in different groups. There is no single objective every algorithm optimizes, so this module benchmarks nine methods on the classic customer-segmentation geometry (annual income vs spending score, five well-separated segments plus background noise) using **internal validity metrics** and a PCA projection.
 
 ---
 
@@ -53,7 +53,33 @@ HDBSCAN removes the single-$\varepsilon$ assumption:
 
 The benchmark uses `min_cluster_size=30`, `min_samples=10`. HDBSCAN handles **variable-density clusters** and needs no `eps` tuning; it is slower than K-Means but still practical for tens of thousands of rows.
 
-### 1.5 Agglomerative (Hierarchical) Clustering
+### 1.5 Spectral Clustering
+
+Spectral clustering treats the data as a graph and finds clusters as **well-separated graph cuts**. Build a sparse affinity matrix $W$ (here a symmetric $k$-nearest-neighbour graph with $k=15$ neighbours and Gaussian/RBF edge weights from the nearest-neighbour distances), degree matrix $D = \mathrm{diag}(W\mathbf{1})$, and normalized graph Laplacian
+
+$$
+L_{\text{sym}} = I - D^{-1/2} W D^{-1/2}.
+$$
+
+The eigenvectors associated with the smallest eigenvalues of $L_{\text{sym}}$ form a low-dimensional spectral embedding $U \in \mathbb{R}^{n\times K}$ (using the $K$ smallest eigenvectors); rows of $U$ are then clustered with K-Means. This approximately minimizes the **normalized cut** objective
+
+$$
+\mathrm{Ncut}(A_1,\dots,A_K) = \sum_{k=1}^{K} \frac{\mathrm{cut}(A_k, \bar{A}_k)}{\mathrm{vol}(A_k)},
+$$
+
+which penalizes cuts that separate small, weakly connected groups. Spectral clustering can recover non-convex, elongated or ring-shaped clusters that K-Means cannot, and it does not assume a centroid geometry. The cost is building/storing the graph and an eigendecomposition ($O(n^2)$ memory in the dense case; sparse solvers help), and there is **no native out-of-sample `predict`** — new points must be assigned by nearest-cluster rules or a Nyström/approximate extension.
+
+### 1.6 OPTICS (Ordering Points To Identify the Clustering Structure)
+
+OPTICS generalizes DBSCAN to **varying density** without choosing a single global $\varepsilon$. For each point it computes a core distance $d_{\text{core}}(p)$ (distance to its `min_samples`-th nearest neighbour) and a reachability distance from a predecessor $q$:
+
+$$
+d_{\text{reach}}(p \mid q) = \max\left(d_{\text{core}}(q),\ \lVert p-q\rVert\right).
+$$
+
+A priority-queue traversal produces a point ordering whose **reachability plot** shows valleys (dense clusters) separated by peaks (sparse regions). Clusters are extracted either by a horizontal `max_eps` cut (DBSCAN-style) or by the `xi` steepness method that identifies valleys in the plot; `min_cluster_size` controls the smallest extractable valley. OPTICS handles clusters of different densities and explicitly labels noise ($-1$), but its output depends on reachability extraction parameters and it has **no native `predict`** for unseen points (the fitted model can assign via nearest-neighbour logic instead).
+
+### 1.7 Agglomerative (Hierarchical) Clustering
 
 Bottom-up hierarchical clustering starts with each point as its own cluster and repeatedly merges the two closest clusters. With **Ward linkage** (used here, `n_clusters=5`), the merge cost is the increase in within-cluster sum of squares:
 
@@ -63,7 +89,7 @@ $$
 
 Ward linkage produces compact, similarly sized clusters and a full dendrogram from which any number of clusters can be cut. Cost is $O(n^2)$ memory/time (or $O(n^2\log n)$), so it is suited to small/medium datasets.
 
-### 1.6 Fuzzy C-Means (FCM)
+### 1.8 Fuzzy C-Means (FCM)
 
 FCM (Bezdek) generalizes K-Means to **soft membership**. It minimizes
 
@@ -107,6 +133,8 @@ Silhouette is the primary metric for this module. The synthetic generator also r
 | Gaussian Mixture | `[Production Workhorse]` | Soft probabilities, elliptical clusters, density values for anomaly scoring; robust go-to when K-Means geometry is too rigid |
 | DBSCAN | `[Specialized]` | Non-convex shapes and explicit noise; requires density-aware `eps` tuning per dataset |
 | HDBSCAN | `[Specialized]` | Variable densities without a global `eps`; exploratory analytics and geospatial/hotspot detection |
+| Spectral Clustering | `[Specialized]` | Non-convex graph-cut clusters when K-Means geometry fails; needs graph construction/scaling and new-point assignment strategy |
+| OPTICS | `[Specialized]` | Variable-density clusters and reachability diagnostics; no native predict and extraction parameters need care |
 | Agglomerative | `[Foundational]` | Dendrograms, taxonomy building, small data; $O(n^2)$ memory limits scale |
 | Fuzzy C-Means | `[Specialized]` | Overlapping segments and graded memberships; extra hyperparameter $m$ and no built-in noise class |
 
@@ -121,6 +149,8 @@ Silhouette is the primary metric for this module. The synthetic generator also r
 | Gaussian Mixture | [Production Workhorse] | Moderate (EM iterations, full covariances) | Low (mixture likelihood) | Medium; $O(nKd^2)$ with full covariance | No — impute first | High (means, covariances, responsibilities) | `n_components`, `covariance_type`, `reg_covar`, `n_init` |
 | DBSCAN | [Specialized] | Fast with spatial index | No native `predict` for new points | Medium; degrades in high $d$ | No — impute first | High (core/border/noise) | `eps`, `min_samples`, `metric` |
 | HDBSCAN | [Specialized] | Moderate (MST + hierarchy) | No native `predict` on the fitted partition | Medium; approximate for large $n$ | No — impute first | Medium–high (cluster hierarchy, persistence) | `min_cluster_size`, `min_samples`, `cluster_selection_method` |
+| Spectral Clustering | [Specialized] | Moderate; sparse graph + eigendecomposition | No native `predict`; assign new points to nearest cluster or use Nyström | Limited to small/medium $n$; memory grows with neighbourhood graph | No — impute first | Moderate (graph-cut clusters; affinity construction matters) | `n_clusters`, `affinity`, `n_neighbors`, `assign_labels`, `gamma` |
+| OPTICS | [Specialized] | Moderate; ordering + reachability plot | No native `predict`; extraction parameters determine labels | Moderate; variable-density neighbourhood search | No — impute first | Moderate–high (reachability plot exposes density structure) | `min_samples`, `xi`, `min_cluster_size`, `max_eps` |
 | Agglomerative | [Foundational] | Moderate–slow ($O(n^2)$–$O(n^2\log n)$) | No predicted assignment for new points | Small/medium $n$; memory $O(n^2)$ | No — impute first | Very high with dendrogram | `n_clusters`, `linkage`, `metric` |
 | Fuzzy C-Means | [Specialized] | Fast ($O(nKd)$ per iteration) | Microseconds (centroid distances + memberships) | High | No — impute first | High (soft memberships, overlap) | `n_clusters`, $m$ (fuzzifier), `max_iter` |
 
@@ -130,7 +160,7 @@ Silhouette is the primary metric for this module. The synthetic generator also r
 
 - **Dataset:** Synthetic Customer Segmentation — 1,600 customers, 2 features (`annual_income_k` in 8–220k, `spending_score` 1–100). Five Gaussian segments around (20k, 20), (55k, 50), (95k, 85), (165k, 20), (75k, 105) with different spreads, plus 80 uniform background points (5%) labelled as noise in the ground truth.
 - **Preprocessing:** median impute + `StandardScaler`, fitted once and reused in each model `Pipeline`. Because clustering is unsupervised, fitting the scaler on the full sample is not supervised leakage; the same fitted pipeline transforms live inputs.
-- **Settings:** K-Means / MiniBatch / GMM / Agglomerative / FCM with $K=5$; GMM `covariance_type="full"`, `n_init=3`; DBSCAN `eps=0.15`, `min_samples=10`; HDBSCAN `min_cluster_size=30`, `min_samples=10`, `eom`; Agglomerative Ward; FCM $m=2$, `max_iter=150`.
+- **Settings:** K-Means / MiniBatch / GMM / Spectral / Agglomerative / FCM with $K=5$; GMM `covariance_type="full"`, `n_init=3`; DBSCAN `eps=0.15`, `min_samples=10`; HDBSCAN `min_cluster_size=30`, `min_samples=10`, `eom`; Spectral `affinity="nearest_neighbors"`, `n_neighbors=15`, `assign_labels="kmeans"`; OPTICS `min_samples=10`, `xi=0.05`, `min_cluster_size=0.05`; Agglomerative Ward; FCM $m=2$, `max_iter=150`.
 
 | Algorithm | Settings |
 |---|---|
@@ -139,6 +169,8 @@ Silhouette is the primary metric for this module. The synthetic generator also r
 | Gaussian Mixture | `n_components=5`, `covariance_type="full"`, `reg_covar=1e-4`, `n_init=3` |
 | DBSCAN | `eps=0.15`, `min_samples=10` |
 | HDBSCAN | `min_cluster_size=30`, `min_samples=10`, `eom` |
+| Spectral Clustering | `n_clusters=5`, `affinity="nearest_neighbors"`, `n_neighbors=15`, `assign_labels="kmeans"` |
+| OPTICS | `min_samples=10`, `xi=0.05`, `min_cluster_size=0.05`, `n_jobs=1` |
 | Agglomerative | `n_clusters=5`, `linkage="ward"` |
 | Fuzzy C-Means | `n_clusters=5`, `m=2.0`, `max_iter=150`, `tol=1e-4` |
 
@@ -161,7 +193,7 @@ plots/cluster_projection.png          # K-Means segments in PCA space
 plots/cluster_projection_dbscan.png    # DBSCAN incl. noise markers
 ```
 
-Verified results on the 2-D dataset (standardized): DBSCAN and HDBSCAN recover all 5 segments with the highest silhouette (~0.82) while flagging the uniform background as noise (~3–4%); K-Means, MiniBatch K-Means and Fuzzy C-Means reach ~0.78, Agglomerative ~0.76 and full-covariance GMM ~0.74. That ordering is expected: density methods fit the ground-truth mechanism (compact islands + noise) while centroid/EM methods must assign every background point to some cluster.
+Verified results on the 2-D dataset (standardized): OPTICS reaches the highest silhouette (~0.85) and finds all 5 segments, but labels ~27% of points as noise, so its score partly reflects excluding ambiguous points; DBSCAN and HDBSCAN recover all 5 segments at ~0.82 while flagging ~3–4% as noise. K-Means, MiniBatch K-Means and Fuzzy C-Means reach ~0.78, Spectral Clustering ~0.77, Agglomerative ~0.76 and full-covariance GMM ~0.74. That ordering is expected: density methods fit the ground-truth mechanism (compact islands + noise) while centroid/EM methods must assign every background point to some cluster; compare noise fractions and ARI before declaring a density method the winner.
 
 Live prediction: choose K-Means, MiniBatch K-Means, Gaussian Mixture or Fuzzy C-Means, enter income and spending score, and receive a cluster ID, centroid distance and (for GMM/FCM) soft membership probabilities.
 
@@ -174,9 +206,11 @@ Live prediction: choose K-Means, MiniBatch K-Means, Gaussian Mixture or Fuzzy C-
 - **Evaluating against business goals:** a high silhouette is not the end goal — segments must be actionable (size, stability over time, distinct marketing response).
 - **Stability:** fit on bootstrap resamples or different time windows and measure adjusted Rand index between runs; segments that do not persist are artifacts.
 - **DBSCAN `eps` tuning:** use a k-distance plot (sorted distance to the k-th nearest neighbour) and look for the knee; here `eps=0.15` on the standardized scale cleanly separates the five islands from the background.
+- **Spectral vs centroid methods:** spectral clustering is worth trying when clusters are connected but non-convex; inspect the affinity graph and tune `n_neighbors`/`gamma`, and plan how new points will be assigned because there is no native `predict`.
+- **OPTICS diagnostics:** read the reachability plot alongside metrics; a high silhouette with a large noise fraction can hide over-rejection, so compare cluster sizes and stability.
 
 ---
 
 ## 8. Notebook
 
-`notebook.ipynb` covers EDA of the income/spending geometry, scaling inspection, the seven-model benchmark, PCA projection scatter plots for K-Means and DBSCAN, ground-truth contingency (ARI) as a sanity check, and a DBSCAN `eps` sensitivity sweep.
+`notebook.ipynb` covers EDA of the income/spending geometry, scaling inspection, the nine-model benchmark, PCA projection scatter plots for K-Means, DBSCAN, HDBSCAN and OPTICS, ground-truth contingency (ARI) as a sanity check, and a DBSCAN `eps` sensitivity sweep.

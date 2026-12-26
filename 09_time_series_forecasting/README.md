@@ -1,8 +1,8 @@
 # 09 · Time-Series Forecasting
 
-> **Production status tags:** `[Production Workhorse]` SARIMAX, Holt-Winters, Prophet, Lag-Feature LightGBM · `[Foundational]` ARIMA
+> **Production status tags:** `[Production Workhorse]` SARIMAX, Holt-Winters, Prophet, Lag-Feature LightGBM · `[Foundational]` ARIMA, Theta Method
 
-Forecasting is regression where **time order is sacred**: observations are dependent, and using future information (shuffled CV, global scaling with future data, target leakage in lags) produces impressive offline scores and failed deployments. This module compares classical statistical forecasters — ARIMA, SARIMAX, Holt-Winters exponential smoothing — with **Prophet** and a **recursive lag-feature LightGBM** model on the same chronological 90-day hold-out of a synthetic daily-demand series.
+Forecasting is regression where **time order is sacred**: observations are dependent, and using future information (shuffled CV, global scaling with future data, target leakage in lags) produces impressive offline scores and failed deployments. This module compares classical statistical forecasters — ARIMA, SARIMAX, Holt-Winters exponential smoothing and the Theta method — with **Prophet** and a **recursive lag-feature LightGBM** model on the same chronological 90-day hold-out of a synthetic daily-demand series.
 
 ---
 
@@ -50,7 +50,23 @@ $$
 
 Smoothing parameters $\alpha,\beta^*,\gamma \in [0,1]$ and initial states are chosen by minimizing the **sum of squared one-step-ahead errors** (here via `statsmodels` L-BFGS). Damped trend ($\phi < 1$) prevents long-horizon over-extrapolation. Holt-Winters is very fast and interpretable, and scales to thousands of SKU series ("forecast each series independently"), but it does not use exogenous regressors in this benchmark.
 
-### 1.4 Prophet
+### 1.4 Theta Method
+
+The Theta method (Assimakopoulos & Nikolopoulos, 2000) is a fast, remarkably strong univariate baseline that won the M3 forecasting competition. It starts by deseasonalising the series (with period $m=7$ here, using an additive or multiplicative decomposition), then constructs **theta lines** that modify the local curvature of the series while preserving its long-run trend:
+
+$$
+Z_t(\theta) = \theta\, y_t^{\text{sa}} + (1-\theta)\,\tilde{y}_t,
+$$
+
+where $\theta=0$ corresponds to a smoothed (SES-type) line and $\theta=2$ exaggerates local curvature; the method combines an SES forecast of the theta line with a drift term estimated from a linear regression fit to the deseasonalised series. In the standard form the $h$-step-ahead forecast is
+
+$$
+\hat{y}_{T+h} = \ell_T + b\left(h - 1 + \frac{1}{\theta}\right), \qquad \hat{y}_{T+h}^{\text{final}} = S_{T+h}\,\hat{y}_{T+h}
+$$
+
+for multiplicative seasonality (additive seasonality adds $S_{T+h}$ instead). `statsmodels`' `ThetaModel(period=7, deseasonalize=True)` estimates the level, drift and seasonal component in closed form / via SES, so fitting is very fast and interpretable. Its weakness is the same as other univariate statistical models: it cannot use `promo` or `temperature` exogenous regressors unless they are modelled separately.
+
+### 1.5 Prophet
 
 Prophet (Taylor & Letham, 2018) is an additive (or multiplicative) decomposable model:
 
@@ -65,7 +81,7 @@ $$
 
 Prophet is robust to missing data and outliers, handles holidays, and gives interpretable component plots; it assumes the trend/seasonality structure matches the business process and is slower to fit than Holt-Winters.
 
-### 1.5 Lag-feature LightGBM (recursive multi-step forecasting)
+### 1.6 Lag-feature LightGBM (recursive multi-step forecasting)
 
 Gradient-boosted trees have no built-in notion of time, so time-series structure is **engineered into features**. At each forecast origin, we build a supervised regression table from past values only:
 
@@ -92,7 +108,7 @@ with leaf-wise trees, `n_estimators=400`, `learning_rate=0.05`, `num_leaves=31`,
 
 ## 2. Loss, metrics and evaluation protocol
 
-All five models are trained on the first 640 days and evaluated on the held-out last 90 days (`TEST_DAYS=90`). Metrics:
+All six models are trained on the first 640 days and evaluated on the held-out last 90 days (`TEST_DAYS=90`). Metrics:
 
 $$
 \mathrm{RMSE} = \sqrt{\frac{1}{H}\sum_{t=1}^{H}(y_t - \hat{y}_t)^2},\quad
@@ -110,7 +126,7 @@ RMSE is the primary metric (penalizes large misses more than MAE); MAPE is inclu
 **Anti-leakage:**
 - No shuffling — the test set is strictly the last 90 days.
 - The LightGBM training table only includes rows $t \ge 28$, built from values strictly before $t$; rolling features use only past values.
-- ARIMA/SARIMAX/Holt-Winters/Prophet only see the 640-day training series.
+- ARIMA/SARIMAX/Holt-Winters/Theta/Prophet only see the 640-day training series.
 - Live prediction uses the saved LightGBM bundle with the full observed history (through the end of the test period) appended to its history, so forecasts continue from the last known date.
 
 ---
@@ -120,6 +136,7 @@ RMSE is the primary metric (penalizes large misses more than MAE); MAPE is inclu
 | Algorithm | Status | Why |
 |---|---|---|
 | ARIMA | `[Foundational]` | The statistical foundation of time-series modelling; transparent, fast, good for stationary or simple trending univariate series, but not seasonal or multivariate |
+| Theta Method | `[Foundational]` | Extremely fast, strong accuracy-per-compute baseline (M3 winner); simple seasonal + drift model but univariate and no exogenous regressors |
 | SARIMAX | `[Production Workhorse]` | Handles trend, weekly/annual seasonality and exogenous drivers in one interpretable state-space model; still univariate target |
 | Holt-Winters | `[Production Workhorse]` | Extremely fast and reliable for many seasonal series; ideal for large SKU hierarchies and simple operational forecasting |
 | Prophet | `[Production Workhorse]` | Business-friendly decomposition with changepoints, holidays, multiple seasonalities and regressors; robust to missing data and outliers |
@@ -132,6 +149,7 @@ RMSE is the primary metric (penalizes large misses more than MAE); MAPE is inclu
 | Algorithm | Status | Training speed | Inference latency | Scalability | Missing values | Interpretability | Key hyperparameters |
 |---|---|---|---|---|---|---|---|
 | ARIMA | [Foundational] | Fast for short series / low orders | Very low (closed-form recursion) | Univariate; $O(n)$ fit per candidate order | No — interpolate / model missing states | High (AR/MA terms, AIC, residual diagnostics) | `p`, `d`, `q`, `trend`, `seasonal_order` |
+| Theta Method | [Foundational] | Very fast (closed-form/SES decomposition) | Very low | Univariate; excellent accuracy per compute across many series | No — interpolate / model missing states | High (theta line, seasonal decomposition, drift) | `period`, `deseasonalize`, `difference`, `method` |
 | SARIMAX | [Production Workhorse] | Moderate; state-space MLE with seasonal terms | Low–moderate (filtering + exogenous regression) | Univariate target; multiple exogenous regressors | Partial (state-space handles some missing observations) | High (coefficients, seasonal structure) | `order`, `seasonal_order`, `exog`, `trend` |
 | Holt-Winters | [Production Workhorse] | Very fast | Very low (recursive smoothing) | Univariate; excellent for many series in parallel | No — interpolate first | Very high (level/trend/seasonal components) | `trend`, `damped_trend`, `seasonal`, `seasonal_periods` |
 | Prophet | [Production Workhorse] | Moderate; MAP/Stan optimisation per series | Low–moderate | Good for business series with holidays/multiple seasonalities | Partial (handles gaps in dates) | High (trend, seasonality, changepoints, regressors) | yearly/weekly seasonality, `changepoint_prior_scale`, holidays, `add_regressor` |
@@ -150,10 +168,11 @@ RMSE is the primary metric (penalizes large misses more than MAE); MAPE is inclu
 | ARIMA | `order=(2,1,2)`, `trend="t"` (drift), exact MLE |
 | SARIMAX | `order=(1,1,1)`, `seasonal_order=(1,0,1,7)`, `trend="c"`, exog = promo, temperature, `maxiter=80` |
 | Holt-Winters | additive damped trend, additive weekly seasonality (`seasonal_periods=7`), estimated initialization, optimized |
+| Theta Method | `period=7`, `deseasonalize=True`, automatic additive/multiplicative seasonal decomposition |
 | Prophet | weekly + yearly seasonality, `daily_seasonality=False`, regressors `promo` and `temperature`, `interval_width=0.8` |
 | LightGBM Forecaster | lags 1/7/14/28, rolling mean/std 7/14/28, calendar features, promo, temperature; `n_estimators=400`, `learning_rate=0.05`, `num_leaves=31`, `min_child_samples=10`, `subsample=0.8` (`freq=1`), `colsample_bytree=0.8`; recursive 90-day forecast |
 
-**Expected outcome:** the LightGBM forecaster and SARIMAX/Prophet should clearly beat ARIMA because they model weekly seasonality and promotion effects; ARIMA's linear drift misses the weekly cycle. Holt-Winters captures the weekly seasonality cheaply but cannot react to promo/temperature. Exact ranks depend on the generated noise; check the printed table.
+**Expected outcome:** Prophet leads clearly because it captures weekly/yearly seasonality *and* the promo/temperature regressors; Theta and ARIMA/SARIMAX/Holt-Winters improve on a naive drift by modelling weekly seasonality/deseasonalisation, but without exogenous drivers they miss promotion spikes. Recursive LightGBM can learn promo/temperature interactions but its multi-step rollout accumulates error; exact ranks depend on the generated noise, so check the printed table and use repeated rolling-origin backtests before deployment.
 
 ---
 
@@ -181,7 +200,8 @@ Live prediction forecasts the next 1–30 days with the recursive LightGBM bundl
 
 - **Baseline first:** always compare against a naive seasonal baseline ($\hat{y}_{t+h} = y_{t+h-7}$) and a moving average. If a complex model cannot beat them, the extra machinery is not justified.
 - **Backtesting:** a single 90-day hold-out is a first check. Production models need **rolling-origin cross-validation** (multiple forecast origins across seasons) to estimate error by horizon, especially if the business decision depends on 30/60/90-day accuracy.
-- **Prophet setup:** Prophet depends on a Stan/cmdstanpy backend; the first fit may compile or download binaries and print setup logs. `prophet` 1.1.6+ uses a pure-Python optimization backend (no Stan compilation) for the default MAP fit. In sandboxed environments without network access this matters — the pipeline catches Prophet failures, prints a warning and still benchmarks the remaining models.
+- **Prophet setup:** Prophet depends on a Stan/cmdstanpy backend; the first fit may compile or download binaries and print setup logs. `prophet` 1.1.6+ uses a pure-Python optimization backend (no Stan compilation) for the default MAP fit. In sandboxed environments without network access this matters — the pipeline catches Prophet failures, prints a warning and still benchmarks the remaining models. Prophet warns that yearly seasonality is under-identified on a 640-day (< 2-year) training history; this informational warning is expected and its logger is set to ERROR after Prophet's import (which otherwise resets the level to INFO).
+- **Theta vs Prophet:** reach for Theta when you need a fast, reproducible baseline across hundreds of series and exogenous drivers are unavailable or secondary; reach for Prophet/SARIMAX/LightGBM when promotions, holidays or nonlinear covariate effects matter.
 - **Recursive error accumulation:** LightGBM's 90-day recursive forecast can drift after ~4–6 weeks because every step feeds on the previous prediction. Consider direct multi-horizon models or including horizon as a feature for long horizons.
 - **Retraining cadence:** tree-based forecasters need periodic retraining and drift monitoring (PSI on features, residual mean/std tracking); exponential smoothing and SARIMAX adapt within their state filters but trend changepoints still need re-estimation.
 - **Intervals:** this module reports point forecasts. For calibrated intervals, see module 10's conformal prediction applied to regression residuals, or use Prophet's built-in intervals / SARIMAX simulation intervals.
@@ -190,4 +210,4 @@ Live prediction forecasts the next 1–30 days with the recursive LightGBM bundl
 
 ## 8. Notebook
 
-`notebook.ipynb` covers EDA of trend, weekly and yearly seasonality (including a seasonal decomposition and ACF/PACF), the chronological split, the five-model benchmark, the forecast plot across the 90-day window, residual analysis by horizon, and a comparison of seasonal vs non-seasonal baselines.
+`notebook.ipynb` covers EDA of trend, weekly and yearly seasonality (including a seasonal decomposition and ACF/PACF), the chronological split, the six-model benchmark, the forecast plot across the 90-day window, residual analysis by horizon, and a comparison of seasonal vs non-seasonal baselines.

@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import json
+import math
+import pathlib
+import re
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tests.conftest import MODULES, load_pipeline
+
+
+def test_all_module_folders_and_files_exist(repo_root: pathlib.Path) -> None:
+    for module in MODULES:
+        folder = repo_root / module
+        assert folder.is_dir(), module
+        for filename in ("pipeline.py", "notebook.ipynb", "README.md"):
+            assert (folder / filename).is_file(), f"{module}/{filename}"
+
+
+def test_pipeline_contract_and_constants() -> None:
+    required = (
+        "load_data",
+        "train_and_benchmark",
+        "save_artifacts",
+        "predict_live",
+        "run_pipeline",
+        "main",
+    )
+    for module_name in MODULES:
+        module = load_pipeline(module_name)
+        assert module.MODULE_NAME == module_name
+        assert module.RANDOM_STATE == 42
+        for name in required:
+            assert callable(getattr(module, name)), f"{module_name}.{name}"
+
+
+def test_notebooks_are_valid_and_executed(repo_root: pathlib.Path) -> None:
+    import nbformat
+
+    for module_name in MODULES:
+        path = repo_root / module_name / "notebook.ipynb"
+        nb = nbformat.read(path, as_version=4)
+        code_cells = [c for c in nb.cells if c.cell_type == "code"]
+        assert len(code_cells) >= 6, module_name
+        assert code_cells[0].get("execution_count") == 1, f"{module_name} setup cell unexecuted"
+
+        image_count = 0
+        for idx, cell in enumerate(code_cells):
+            outputs = cell.get("outputs", [])
+            assert not any(o.output_type == "error" for o in outputs), f"{module_name} cell {idx} error"
+            if idx > 0:
+                assert outputs, f"{module_name} cell {idx} has no output"
+            for output in outputs:
+                data = getattr(output, "data", {}) or {}
+                if "image/png" in data:
+                    image_count += 1
+        assert image_count >= 5, f"{module_name} expected embedded plots, got {image_count}"
+
+
+def test_root_readme_algorithm_matrix(repo_root: pathlib.Path) -> None:
+    text = (repo_root / "README.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\|\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*(\d{2})\s*\|", text, flags=re.MULTILINE)
+    assert len(rows) == 65
+    numbers = [int(n) for n, _, _ in rows]
+    assert numbers == list(range(1, 66))
+    names = " ".join(name for _, name, _ in rows)
+    for expected in (
+        "Huber",
+        "Gaussian Process Classifier",
+        "GradientBoosting",
+        "Spectral Clustering",
+        "OPTICS",
+        "FastICA",
+        "Factor Analysis",
+        "Theta",
+    ):
+        assert expected in names, expected
+
+
+def test_requirements_and_ci_present(repo_root: pathlib.Path) -> None:
+    assert (repo_root / "requirements.lock.txt").is_file()
+    assert (repo_root / "requirements-dev.txt").is_file()
+    assert (repo_root / ".github" / "workflows" / "ci.yml").is_file()
+    assert (repo_root / "docs" / "screenshots" / "streamlit_workbench.png").is_file()
