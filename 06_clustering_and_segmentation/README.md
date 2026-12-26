@@ -1,0 +1,182 @@
+# 06 · Clustering & Customer Segmentation
+
+> **Production status tags:** `[Production Workhorse]` K-Means, MiniBatch K-Means, Gaussian Mixture Model · `[Specialized]` DBSCAN, HDBSCAN, Fuzzy C-Means · `[Foundational]` Agglomerative (Hierarchical)
+
+Clustering is unsupervised structure discovery: given only features $x_1, \dots, x_n$, partition them (or score their membership) so that points in the same group are more similar than points in different groups. There is no single objective every algorithm optimizes, so this module benchmarks seven methods on the classic customer-segmentation geometry (annual income vs spending score, five well-separated segments plus background noise) using **internal validity metrics** and a PCA projection.
+
+---
+
+## 1. Mathematical intuition & objective functions
+
+### 1.1 K-Means (Lloyd's algorithm)
+
+K-Means minimizes the **within-cluster sum of squares (inertia)** over assignments $c_i \in \{1,\dots,K\}$ and centroids $\mu_k$:
+
+$$
+J = \sum_{i=1}^{n}\left\lVert x_i - \mu_{c_i}\right\rVert_2^2
+$$
+
+It alternates two steps until convergence: (1) assign each point to its nearest centroid, (2) recompute centroids as cluster means. Each step decreases $J$, so convergence to a local optimum is guaranteed; `n_init=10` restarts mitigate bad local minima. K-Means assumes roughly spherical, similar-sized clusters and is sensitive to scaling (hence standardization) and outliers. **MiniBatch K-Means** uses random mini-batches ($b=256$) to update centroids, giving large speed/memory gains for streaming or web-scale data at a small accuracy cost.
+
+### 1.2 Gaussian Mixture Model (GMM)
+
+GMM is the probabilistic generalization of K-Means: it assumes data are drawn from a mixture of $K$ Gaussians:
+
+$$
+p(x) = \sum_{k=1}^{K} \pi_k\, \mathcal{N}(x \mid \mu_k, \Sigma_k)
+$$
+
+Parameters are fit by **Expectation–Maximization (EM)**:
+
+- **E-step:** responsibility of component $k$ for point $i$:
+  $\gamma_{ik} = \dfrac{\pi_k \mathcal{N}(x_i \mid \mu_k, \Sigma_k)}{\sum_j \pi_j \mathcal{N}(x_i \mid \mu_j, \Sigma_j)}$
+- **M-step:** update $\pi_k = \frac{1}{n}\sum_i \gamma_{ik}$, $\mu_k = \frac{\sum_i \gamma_{ik}x_i}{\sum_i \gamma_{ik}}$, and $\Sigma_k$ from weighted covariances (full covariance here).
+
+EM maximizes the log-likelihood $\sum_i \log p(x_i)$ and monotonically increases it. Unlike K-Means, GMM models **elliptical clusters** with different shapes/orientations and yields **soft memberships** ($\gamma_{ik}$); `n_init=3` restarts and `reg_covar=1e-4` stabilize covariance estimation.
+
+### 1.3 DBSCAN (Density-Based Spatial Clustering of Applications with Noise)
+
+DBSCAN defines clusters as dense regions separated by sparse regions. For parameters $\varepsilon$ (`eps`) and `min_samples`:
+- A point is a **core point** if at least `min_samples` points (including itself) lie within distance $\varepsilon$.
+- Core points within $\varepsilon$ are density-connected and form a cluster; non-core points within $\varepsilon$ of a core point are border points assigned to that cluster.
+- All remaining points are labelled **noise** ($-1$).
+
+It finds **arbitrary-shaped clusters**, does not require specifying $K$, and explicitly flags outliers, but a single global $\varepsilon$ struggles with varying densities (and in high dimensions distances concentrate).
+
+### 1.4 HDBSCAN (Hierarchical DBSCAN)
+
+HDBSCAN removes the single-$\varepsilon$ assumption:
+1. Build a mutual-reachability graph using core distances $d_{\text{mreach}}(a,b) = \max(\text{core}_k(a), \text{core}_k(b), d(a,b))$.
+2. Construct a minimum spanning tree and a hierarchy of connected components across all density thresholds.
+3. **Condense** the hierarchy using `min_cluster_size`, keeping clusters that persist over the widest density range, and choose clusters via excess-of-mass (`cluster_selection_method="eom"`).
+4. Points not in any selected cluster are noise ($-1$).
+
+The benchmark uses `min_cluster_size=30`, `min_samples=10`. HDBSCAN handles **variable-density clusters** and needs no `eps` tuning; it is slower than K-Means but still practical for tens of thousands of rows.
+
+### 1.5 Agglomerative (Hierarchical) Clustering
+
+Bottom-up hierarchical clustering starts with each point as its own cluster and repeatedly merges the two closest clusters. With **Ward linkage** (used here, `n_clusters=5`), the merge cost is the increase in within-cluster sum of squares:
+
+$$
+\Delta(A, B) = \frac{|A|\,|B|}{|A|+|B|}\left\lVert \mu_A - \mu_B\right\rVert_2^2
+$$
+
+Ward linkage produces compact, similarly sized clusters and a full dendrogram from which any number of clusters can be cut. Cost is $O(n^2)$ memory/time (or $O(n^2\log n)$), so it is suited to small/medium datasets.
+
+### 1.6 Fuzzy C-Means (FCM)
+
+FCM (Bezdek) generalizes K-Means to **soft membership**. It minimizes
+
+$$
+J_m = \sum_{i=1}^{n}\sum_{k=1}^{K} u_{ik}^{\,m}\left\lVert x_i - c_k\right\rVert_2^2,
+\qquad \sum_{k=1}^{K} u_{ik} = 1,\quad u_{ik} \ge 0
+$$
+
+with fuzzifier $m > 1$ (here $m=2$; as $m \to 1^+$ it approaches hard K-Means). Alternating updates:
+
+$$
+u_{ik} = \frac{1}{\sum_{j=1}^{K}\left(\frac{\lVert x_i - c_k\rVert}{\lVert x_i - c_j\rVert}\right)^{\frac{2}{m-1}}},
+\qquad
+c_k = \frac{\sum_i u_{ik}^m x_i}{\sum_i u_{ik}^m}
+$$
+
+FCM is implemented from scratch in `utils/clustering.py` (`class FuzzyCMeans`, shared with the repository's utility package) with only NumPy/SciPy. Its value is in **overlapping segments**: a customer can be 70% "loyal high-spender" and 30% "budget explorer", and marketing can target by membership degree.
+
+---
+
+## 2. Internal validation metrics
+
+Without labels, we judge partitions by how compact and separated they are (all computed on standardized features; DBSCAN/HDBSCAN noise points excluded from silhouette/DB/CH):
+
+| Metric | Definition | Direction | Notes |
+|---|---|---|---|
+| **Silhouette** | $s(i) = \frac{b(i)-a(i)}{\max(a(i), b(i))}$, where $a(i)$ is mean intra-cluster distance and $b(i)$ mean distance to the nearest other cluster | Higher (≤ 1) | Works for any shape; penalizes noise handling indirectly |
+| **Davies–Bouldin** | $\frac{1}{K}\sum_k \max_{j \ne k}\frac{\sigma_k + \sigma_j}{d(c_k, c_j)}$ | Lower (≥ 0) | Ratio of within-cluster scatter to between-centroid distance |
+| **Calinski–Harabasz** | $\frac{\mathrm{tr}(B_K)/(K-1)}{\mathrm{tr}(W_K)/(n-K)}$ | Higher | Between/within variance ratio; biased toward convex clusters |
+
+Silhouette is the primary metric for this module. The synthetic generator also returns **latent ground-truth labels** (5 segments plus background noise labelled `-1`); they are used only in the notebook for adjusted-Rand diagnostics and never during fitting.
+
+---
+
+## 3. Production status rationale
+
+| Algorithm | Status | Why |
+|---|---|---|
+| K-Means | `[Production Workhorse]` | Fast, simple, predictable; the default segmentation tool when clusters are roughly convex |
+| MiniBatch K-Means | `[Production Workhorse]` | Scales to streaming/millions of rows with nearly identical partitions |
+| Gaussian Mixture | `[Production Workhorse]` | Soft probabilities, elliptical clusters, density values for anomaly scoring; robust go-to when K-Means geometry is too rigid |
+| DBSCAN | `[Specialized]` | Non-convex shapes and explicit noise; requires density-aware `eps` tuning per dataset |
+| HDBSCAN | `[Specialized]` | Variable densities without a global `eps`; exploratory analytics and geospatial/hotspot detection |
+| Agglomerative | `[Foundational]` | Dendrograms, taxonomy building, small data; $O(n^2)$ memory limits scale |
+| Fuzzy C-Means | `[Specialized]` | Overlapping segments and graded memberships; extra hyperparameter $m$ and no built-in noise class |
+
+---
+
+## 4. Trade-off comparison
+
+| Algorithm | Status | Training speed | Inference latency | Scalability | Missing values | Interpretability | Key hyperparameters |
+|---|---|---|---|---|---|---|---|
+| K-Means | [Production Workhorse] | Fast ($O(nKd)$ per iteration) | Microseconds (nearest centroid) | High; mini-batch for larger data | No — impute first | High (centroids, inertia) | `n_clusters`, `n_init`, `max_iter` |
+| MiniBatch K-Means | [Production Workhorse] | Very fast; constant-memory batches | Microseconds | Excellent for streaming / large $n$ | No — impute first | High (centroids) | `n_clusters`, `batch_size`, `max_iter` |
+| Gaussian Mixture | [Production Workhorse] | Moderate (EM iterations, full covariances) | Low (mixture likelihood) | Medium; $O(nKd^2)$ with full covariance | No — impute first | High (means, covariances, responsibilities) | `n_components`, `covariance_type`, `reg_covar`, `n_init` |
+| DBSCAN | [Specialized] | Fast with spatial index | No native `predict` for new points | Medium; degrades in high $d$ | No — impute first | High (core/border/noise) | `eps`, `min_samples`, `metric` |
+| HDBSCAN | [Specialized] | Moderate (MST + hierarchy) | No native `predict` on the fitted partition | Medium; approximate for large $n$ | No — impute first | Medium–high (cluster hierarchy, persistence) | `min_cluster_size`, `min_samples`, `cluster_selection_method` |
+| Agglomerative | [Foundational] | Moderate–slow ($O(n^2)$–$O(n^2\log n)$) | No predicted assignment for new points | Small/medium $n$; memory $O(n^2)$ | No — impute first | Very high with dendrogram | `n_clusters`, `linkage`, `metric` |
+| Fuzzy C-Means | [Specialized] | Fast ($O(nKd)$ per iteration) | Microseconds (centroid distances + memberships) | High | No — impute first | High (soft memberships, overlap) | `n_clusters`, $m$ (fuzzifier), `max_iter` |
+
+---
+
+## 5. Benchmark design
+
+- **Dataset:** Synthetic Customer Segmentation — 1,600 customers, 2 features (`annual_income_k` in 8–220k, `spending_score` 1–100). Five Gaussian segments around (20k, 20), (55k, 50), (95k, 85), (165k, 20), (75k, 105) with different spreads, plus 80 uniform background points (5%) labelled as noise in the ground truth.
+- **Preprocessing:** median impute + `StandardScaler`, fitted once and reused in each model `Pipeline`. Because clustering is unsupervised, fitting the scaler on the full sample is not supervised leakage; the same fitted pipeline transforms live inputs.
+- **Settings:** K-Means / MiniBatch / GMM / Agglomerative / FCM with $K=5$; GMM `covariance_type="full"`, `n_init=3`; DBSCAN `eps=0.15`, `min_samples=10`; HDBSCAN `min_cluster_size=30`, `min_samples=10`, `eom`; Agglomerative Ward; FCM $m=2$, `max_iter=150`.
+
+| Algorithm | Settings |
+|---|---|
+| K-Means | `n_clusters=5`, `n_init=10`, `max_iter=300` |
+| MiniBatch K-Means | `n_clusters=5`, `batch_size=256`, `n_init=10` |
+| Gaussian Mixture | `n_components=5`, `covariance_type="full"`, `reg_covar=1e-4`, `n_init=3` |
+| DBSCAN | `eps=0.15`, `min_samples=10` |
+| HDBSCAN | `min_cluster_size=30`, `min_samples=10`, `eom` |
+| Agglomerative | `n_clusters=5`, `linkage="ward"` |
+| Fuzzy C-Means | `n_clusters=5`, `m=2.0`, `max_iter=150`, `tol=1e-4` |
+
+---
+
+## 6. Run it
+
+```bash
+python 06_clustering_and_segmentation/pipeline.py
+```
+
+Artifacts under `artifacts/06_clustering_and_segmentation/`:
+
+```text
+benchmark.csv
+models.joblib
+metadata.json
+cluster_labels.csv
+plots/cluster_projection.png          # K-Means segments in PCA space
+plots/cluster_projection_dbscan.png    # DBSCAN incl. noise markers
+```
+
+Verified results on the 2-D dataset (standardized): DBSCAN and HDBSCAN recover all 5 segments with the highest silhouette (~0.82) while flagging the uniform background as noise (~3–4%); K-Means, MiniBatch K-Means and Fuzzy C-Means reach ~0.78, Agglomerative ~0.76 and full-covariance GMM ~0.74. That ordering is expected: density methods fit the ground-truth mechanism (compact islands + noise) while centroid/EM methods must assign every background point to some cluster.
+
+Live prediction: choose K-Means, MiniBatch K-Means, Gaussian Mixture or Fuzzy C-Means, enter income and spending score, and receive a cluster ID, centroid distance and (for GMM/FCM) soft membership probabilities.
+
+---
+
+## 7. Practical notes
+
+- **Choosing $K$:** elbow (inertia) and silhouette curves for K-Means/GMM; for HDBSCAN inspect cluster persistence rather than forcing $K$.
+- **Scaling matters:** income spans 8–220 while spending spans 1–100; without standardization income would dominate DBSCAN's radius and K-Means inertia.
+- **Evaluating against business goals:** a high silhouette is not the end goal — segments must be actionable (size, stability over time, distinct marketing response).
+- **Stability:** fit on bootstrap resamples or different time windows and measure adjusted Rand index between runs; segments that do not persist are artifacts.
+- **DBSCAN `eps` tuning:** use a k-distance plot (sorted distance to the k-th nearest neighbour) and look for the knee; here `eps=0.15` on the standardized scale cleanly separates the five islands from the background.
+
+---
+
+## 8. Notebook
+
+`notebook.ipynb` covers EDA of the income/spending geometry, scaling inspection, the seven-model benchmark, PCA projection scatter plots for K-Means and DBSCAN, ground-truth contingency (ARI) as a sanity check, and a DBSCAN `eps` sensitivity sweep.

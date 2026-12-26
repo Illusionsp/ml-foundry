@@ -1,0 +1,30 @@
+# ml-foundry — core runtime dependencies
+# Python 3.11+ recommended (tested on Python 3.12)
+numpy>=2.0
+pandas>=2.2
+scipy>=1.13
+scikit-learn>=1.5
+matplotlib>=3.9
+seaborn>=0.13
+joblib>=1.4
+
+# Modern gradient boosting & explainability
+xgboost>=2.1
+lightgbm>=4.5
+catboost>=1.2
+shap>=0.46
+
+# Dimensionality reduction
+umap-learn>=0.5.6
+
+# Statistical / time-series / association-rule tooling
+statsmodels>=0.14
+prophet>=1.1.6
+mlxtend>=0.23
+
+# Dashboard & notebooks
+streamlit>=1.40
+plotly>=5.24
+nbformat>=5.10
+nbconvert>=7.16
+ipykernel>=6.29
