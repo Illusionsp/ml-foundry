@@ -18,11 +18,11 @@ from typing import Any
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.cluster import DBSCAN, HDBSCAN, OPTICS, AgglomerativeClustering, KMeans, MiniBatchKMeans, SpectralClustering
+from sklearn.cluster import DBSCAN, HDBSCAN, OPTICS, AffinityPropagation, AgglomerativeClustering, Birch, KMeans, MeanShift, MiniBatchKMeans, SpectralClustering
 from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
 from sklearn.impute import SimpleImputer
-from sklearn.mixture import GaussianMixture
+from sklearn.mixture import BayesianGaussianMixture, GaussianMixture
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -78,6 +78,46 @@ TRADEOFFS = [
         "missing_values": "No — impute first",
         "interpretability": "Moderate–high (soft responsibilities, covariances)",
         "key_hyperparameters": "n_components, covariance_type, reg_covar, n_init",
+    },
+    {
+        "algorithm": "Bayesian Gaussian Mixture",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate; variational EM with Dirichlet-process prior",
+        "inference_latency": "Low (posterior responsibilities)",
+        "scalability": "Moderate; automatic component pruning, full covariance O(k·d²)",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate–high (soft memberships + effective component count)",
+        "key_hyperparameters": "n_components, weight_concentration_prior_type, covariance_type, n_init",
+    },
+    {
+        "algorithm": "MeanShift",
+        "production_status": "[Specialized]",
+        "training_speed": "Slow; iterative mode seeking over all points",
+        "inference_latency": "Moderate (find nearest mode)",
+        "scalability": "Limited to small/medium n; bandwidth controls neighbourhood",
+        "missing_values": "No — impute first",
+        "interpretability": "High (discovered modes, no fixed k required)",
+        "key_hyperparameters": "bandwidth, bin_seeding, min_bin_freq, cluster_all",
+    },
+    {
+        "algorithm": "BIRCH",
+        "production_status": "[Specialized]",
+        "training_speed": "Very fast; single-pass CF-tree construction",
+        "inference_latency": "Low (tree update / nearest subcluster)",
+        "scalability": "Excellent for large/streaming n; bounded memory CF-tree",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate (subcluster statistics + hierarchical refinement)",
+        "key_hyperparameters": "threshold, branching_factor, n_clusters",
+    },
+    {
+        "algorithm": "Affinity Propagation",
+        "production_status": "[Specialized]",
+        "training_speed": "Slow; O(n²) message passing over all point pairs",
+        "inference_latency": "Low–moderate (nearest exemplar assignment)",
+        "scalability": "Limited to small/medium n; no fixed cluster count required",
+        "missing_values": "No — impute first",
+        "interpretability": "High (exemplar representatives + responsibility/availability messages)",
+        "key_hyperparameters": "damping, preference, max_iter, affinity, random_state",
     },
     {
         "algorithm": "DBSCAN",
@@ -174,6 +214,10 @@ def _make_estimators() -> list[tuple[str, Any, str]]:
         ("K-Means", KMeans(n_clusters=5, n_init=10, max_iter=300, random_state=RANDOM_STATE), "[Production Workhorse]"),
         ("MiniBatch K-Means", MiniBatchKMeans(n_clusters=5, n_init=10, batch_size=256, max_iter=300, random_state=RANDOM_STATE), "[Production Workhorse]"),
         ("Gaussian Mixture", GaussianMixture(n_components=5, covariance_type="full", reg_covar=1e-4, n_init=3, random_state=RANDOM_STATE), "[Production Workhorse]"),
+        ("Bayesian Gaussian Mixture", BayesianGaussianMixture(n_components=5, covariance_type="full", weight_concentration_prior_type="dirichlet_process", n_init=2, max_iter=300, random_state=RANDOM_STATE), "[Specialized]"),
+        ("MeanShift", MeanShift(bandwidth=0.4, bin_seeding=True, min_bin_freq=20, cluster_all=True, n_jobs=-1), "[Specialized]"),
+        ("BIRCH", Birch(n_clusters=5, threshold=0.5, branching_factor=50), "[Specialized]"),
+        ("Affinity Propagation", AffinityPropagation(damping=0.9, preference=-20.0, max_iter=300, random_state=RANDOM_STATE), "[Specialized]"),
         ("DBSCAN", DBSCAN(eps=0.15, min_samples=10, n_jobs=-1), "[Specialized]"),
         ("HDBSCAN", HDBSCAN(min_cluster_size=30, min_samples=10, cluster_selection_method="eom", copy=True), "[Specialized]"),
         ("Spectral Clustering", SpectralClustering(n_clusters=5, affinity="nearest_neighbors", n_neighbors=15, assign_labels="kmeans", random_state=RANDOM_STATE), "[Specialized]"),
@@ -288,7 +332,11 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         "tradeoffs": TRADEOFFS,
         "benchmark": to_jsonable(benchmark.to_dict(orient="records")),
         "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "cluster_labels.csv", "plots/cluster_projection.png", "plots/cluster_projection_dbscan.png"],
-        "notes": "Silhouette and Davies-Bouldin are computed on standardised features with DBSCAN/HDBSCAN noise (-1) excluded. Ground-truth labels exist only for notebook diagnostics and are never used for fitting.",
+        "notes": (
+            "Silhouette and Davies-Bouldin are computed on standardised features with DBSCAN/HDBSCAN noise (-1) excluded. "
+            "Ground-truth labels exist only for notebook diagnostics and are never used for fitting. "
+            "Affinity Propagation uses preference=-20 to choose a reasonable exemplar count on this sample; its O(n²) message passing limits scalability."
+        ),
     }
     (out / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     return out
@@ -302,10 +350,10 @@ def predict_live(models: dict[str, Any], inputs: dict[str, Any], model_name: str
     pipe = models[name]
     row = pd.DataFrame([inputs])
     if not hasattr(pipe.named_steps["model"], "predict"):
-        raise ValueError(f"Model '{name}' has no out-of-sample predict method; choose K-Means, MiniBatch K-Means, GMM or Fuzzy C-Means.")
+        raise ValueError(f"Model '{name}' has no out-of-sample predict method; choose K-Means, MiniBatch K-Means, GMM, Bayesian GMM, MeanShift, BIRCH, Affinity Propagation, Spectral or Fuzzy C-Means.")
     cluster = int(pipe.predict(row)[0])
     details: dict[str, Any] = {"model": name, "cluster": cluster}
-    if hasattr(pipe.named_steps["model"], "predict_proba") and name in {"Gaussian Mixture", "Fuzzy C-Means"}:
+    if hasattr(pipe.named_steps["model"], "predict_proba") and name in {"Gaussian Mixture", "Bayesian Gaussian Mixture", "Fuzzy C-Means"}:
         proba = pipe.predict_proba(row)[0]
         details["membership"] = {f"cluster_{i}": float(p) for i, p in enumerate(proba)}
     if name == "K-Means":

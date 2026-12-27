@@ -1,0 +1,4 @@
+# Optional deep-learning dependencies for module 11_deep_learning_and_rl.
+# Install after requirements.txt: pip install -r requirements.txt -r requirements-dl.txt
+tensorflow>=2.16
+rich>=13.0

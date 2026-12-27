@@ -63,21 +63,65 @@ def test_notebooks_are_valid_and_executed(repo_root: pathlib.Path) -> None:
 def test_root_readme_algorithm_matrix(repo_root: pathlib.Path) -> None:
     text = (repo_root / "README.md").read_text(encoding="utf-8")
     rows = re.findall(r"^\|\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*(\d{2})\s*\|", text, flags=re.MULTILINE)
-    assert len(rows) == 65
+    assert len(rows) == 106
     numbers = [int(n) for n, _, _ in rows]
-    assert numbers == list(range(1, 66))
+    assert numbers == list(range(1, 107))
     names = " ".join(name for _, name, _ in rows)
     for expected in (
+        "Polynomial Regression",
         "Huber",
+        "SGD Regressor",
+        "SGD Classifier",
+        "Softmax Regression",
         "Gaussian Process Classifier",
+        "Linear Discriminant Analysis",
+        "Quadratic Discriminant Analysis",
+        "LinearSVR",
+        "SVR (RBF)",
+        "Bagging Classifier",
+        "Pasting Classifier",
+        "Random Patches",
+        "Random Subspaces",
         "GradientBoosting",
         "Spectral Clustering",
         "OPTICS",
+        "Affinity Propagation",
         "FastICA",
         "Factor Analysis",
+        "Classical MDS",
+        "Gaussian Random Projection",
         "Theta",
+        "Bayesian Ridge",
+        "ARD Regression",
+        "Quantile Regression",
+        "Bayesian Gaussian Mixture",
+        "MeanShift",
+        "BIRCH",
+        "NMF",
+        "PLS",
+        "Isomap",
+        "Locally Linear Embedding",
+        "Croston",
+        "Hard Voting",
+        "Beta Calibration",
+        "CQR",
+        "MLP Classifier",
+        "MLP Regressor",
+        "Convolutional Neural Network",
+        "Residual CNN",
+        "SimpleRNN",
+        "LSTM",
+        "GRU",
+        "Transformer Encoder",
+        "Autoencoder",
+        "Variational Autoencoder",
+        "Generative Adversarial Network",
+        "Tabular Q-Learning",
+        "Deep Q-Network",
     ):
         assert expected in names, expected
+    assert "Decision Tree (CART, Entropy)" not in names
+    assert "Decision Tree (CART, Gini)" in names
 
 
 def test_requirements_and_ci_present(repo_root: pathlib.Path) -> None:

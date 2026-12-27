@@ -1,8 +1,9 @@
 """Module 09 — Time-Series Forecasting.
 
 Benchmarks classical statistical forecasters (ARIMA, SARIMAX, Holt-Winters
-exponential smoothing, Theta), Prophet and a lag-feature LightGBM model on a
-daily demand series with trend, weekly/yearly seasonality and promotions.  The split
+exponential smoothing, Theta, Croston), Prophet and a lag-feature LightGBM model
+on a daily demand series with trend, weekly/yearly seasonality and promotions,
+plus a Croston check on intermittent spare-parts demand.  The split
 is strictly chronological: the last 90 days are held out and never used to fit
 transformers, lags or scalers.
 """
@@ -31,6 +32,7 @@ if __package__ in (None, ""):
 from utils import (
     RANDOM_STATE,
     format_benchmark_table,
+    load_synthetic_intermittent_demand,
     load_synthetic_time_series,
     plot_forecast,
     regression_metrics,
@@ -90,6 +92,16 @@ TRADEOFFS = [
         "missing_values": "No — interpolate / model missing states",
         "interpretability": "High (theta line, seasonal decomposition, drift)",
         "key_hyperparameters": "period, deseasonalize, difference, method",
+    },
+    {
+        "algorithm": "Croston Method",
+        "production_status": "[Specialized]",
+        "training_speed": "Extremely fast; constant-time SES updates per demand event",
+        "inference_latency": "Constant; one ratio per horizon step",
+        "scalability": "Excellent; standard baseline for spare-parts/intermittent SKU demand",
+        "missing_values": "No — zero demand is meaningful, not missing",
+        "interpretability": "High (separate demand-size and inter-demand-interval smoothing)",
+        "key_hyperparameters": "alpha, initialization, SBA variant",
     },
     {
         "algorithm": "Prophet",
@@ -212,6 +224,29 @@ def _recursive_forecast(
         preds.append(pred)
         hist.append(pred)
     return np.asarray(preds)
+
+
+def _croston_forecast(values: np.ndarray, horizon: int, alpha: float = 0.1) -> np.ndarray:
+    """Croston's method: SES on non-zero demand sizes and inter-demand intervals.
+
+    When demand occurs at time t, update demand-size level z and interval level p
+    with exponential smoothing and forecast z / p until the next event.  Zero
+    demand periods do not update either level (they are captures by p).
+    """
+    y = np.asarray(values, dtype=float)
+    positive_idx = np.flatnonzero(y > 0)
+    if len(positive_idx) == 0:
+        return np.zeros(int(horizon), dtype=float)
+    z = float(y[positive_idx[0]])
+    p = float(positive_idx[0] + 1)
+    last = int(positive_idx[0])
+    for idx in positive_idx[1:]:
+        idx = int(idx)
+        z = alpha * float(y[idx]) + (1.0 - alpha) * z
+        p = alpha * float(idx - last) + (1.0 - alpha) * p
+        last = idx
+    rate = z / max(p, 1e-9)
+    return np.full(int(horizon), rate, dtype=float)
 
 
 def train_and_benchmark(data: pd.DataFrame | None = None) -> dict[str, Any]:
@@ -361,6 +396,38 @@ def train_and_benchmark(data: pd.DataFrame | None = None) -> dict[str, Any]:
     }
     rows.append({"algorithm": "LightGBM Forecaster", "task": "forecasting", "dataset": "Synthetic Daily Demand", "production_status": "[Production Workhorse]", **regression_metrics(y_test, lgbm_pred), "fit_time_s": fit_time, "predict_time_s": predict_time})
 
+    # ---- Croston on a separate intermittent-demand series ----------------
+    intermittent_df = load_synthetic_intermittent_demand()
+    intermittent_split = preprocess(intermittent_df, test_days=TEST_DAYS)
+    intermittent_train = intermittent_split["train"]
+    intermittent_test = intermittent_split["test"]
+    intermittent_test_y = intermittent_test["value"].to_numpy(dtype=float)
+    croston_alpha = 0.1
+    t0 = time.perf_counter()
+    croston_pred = _croston_forecast(
+        intermittent_train["value"].to_numpy(dtype=float),
+        horizon=len(intermittent_test),
+        alpha=croston_alpha,
+    )
+    predict_time = time.perf_counter() - t0
+    models["Croston Method"] = {
+        "alpha": croston_alpha,
+        "forecast": croston_pred,
+        "test_dates": intermittent_test["date"].to_numpy(),
+        "test_actual": intermittent_test_y,
+    }
+    rows.append(
+        {
+            "algorithm": "Croston Method",
+            "task": "forecasting",
+            "dataset": "Synthetic Intermittent Demand",
+            "production_status": "[Specialized]",
+            **regression_metrics(intermittent_test_y, croston_pred),
+            "fit_time_s": 0.0,
+            "predict_time_s": predict_time,
+        }
+    )
+
     benchmark = pd.DataFrame(rows)
     return {
         "benchmark": benchmark,
@@ -372,6 +439,11 @@ def train_and_benchmark(data: pd.DataFrame | None = None) -> dict[str, Any]:
         "test": test,
         "lgbm_features": feature_cols,
         "default_model": "LightGBM Forecaster",
+        "intermittent": {
+            "dates_test": intermittent_test["date"].to_numpy(),
+            "y_test": intermittent_test_y,
+            "forecast": croston_pred,
+        },
     }
 
 

@@ -3,21 +3,30 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 import pandas as pd
 
 from utils import (
+    BetaCalibratedClassifier,
     FuzzyCMeans,
+    PLSRegressionTransformer,
     RANDOM_STATE,
+    SMQuantileRegressor,
     classification_metrics,
     clustering_metrics,
     format_benchmark_table,
     load_breast_cancer_data,
+    load_digits_data,
+    load_iris_data,
     load_market_basket,
     load_synthetic_anomaly,
     load_synthetic_clustering,
     load_synthetic_credit,
     load_synthetic_fraud,
+    load_synthetic_gan_2d,
     load_synthetic_insurance_claims,
+    load_synthetic_intermittent_demand,
+    load_synthetic_sequence_data,
     load_synthetic_time_series,
     regression_metrics,
     to_jsonable,
@@ -87,12 +96,89 @@ def test_data_loaders_are_deterministic_shapes() -> None:
     assert len(ts) == 730
     assert pd.to_datetime(ts["date"]).is_monotonic_increasing
 
+    intermittent = load_synthetic_intermittent_demand()
+    assert len(intermittent) == 730
+    assert (intermittent["value"] >= 0).all()
+
     insurance = load_synthetic_insurance_claims()
     assert len(insurance) == 3
     assert insurance[0].shape[0] == 5000
 
     cancer = load_breast_cancer_data()
     assert cancer[0].shape == (569, 30)
+
+    iris = load_iris_data()
+    assert iris[0].shape == (150, 4)
+    assert iris[1].nunique() == 3
+
+    digits = load_digits_data()
+    assert digits[0].shape == (1797, 64)
+    assert set(digits[1].unique()) == set(range(10))
+
+    seq = load_synthetic_sequence_data()
+    assert seq[0].shape == (750, 24, 1)
+    assert set(np.unique(seq[1])) == {0, 1, 2}
+    seq_2 = load_synthetic_sequence_data()
+    np.testing.assert_array_equal(seq[0], seq_2[0])
+
+    gan = load_synthetic_gan_2d()
+    assert gan.shape == (2000, 2)
+
+
+def test_classification_metrics_multiclass_probabilities() -> None:
+    y_true = np.array([0, 0, 1, 1, 2, 2])
+    y_pred = np.array([0, 0, 1, 1, 2, 2])
+    proba = np.array(
+        [
+            [0.8, 0.1, 0.1],
+            [0.7, 0.2, 0.1],
+            [0.1, 0.8, 0.1],
+            [0.1, 0.7, 0.2],
+            [0.1, 0.1, 0.8],
+            [0.2, 0.1, 0.7],
+        ]
+    )
+    metrics = classification_metrics(y_true, y_pred, proba)
+    assert metrics["accuracy"] == 1.0
+    assert metrics["f1"] == 1.0
+    assert metrics["roc_auc"] == 1.0
+    assert metrics["pr_auc"] == 1.0
+    assert math.isnan(metrics["specificity"])
+    assert 0.0 <= metrics["brier_score"] <= 2.0
+    assert metrics["log_loss"] >= 0.0
+
+
+def test_shared_estimator_wrappers() -> None:
+    rng = np.random.default_rng(RANDOM_STATE)
+    X = rng.normal(size=(120, 4))
+    y = 2.0 * X[:, 0] - X[:, 1] + 0.1 * rng.normal(size=120)
+    quantile = SMQuantileRegressor(quantile=0.5).fit(X, y)
+    pred = quantile.predict(X)
+    assert pred.shape == (120,)
+    assert np.corrcoef(pred, y)[0, 1] > 0.9
+    with pytest.raises(ValueError):
+        SMQuantileRegressor(quantile=1.5).fit(X, y)
+
+    pls = PLSRegressionTransformer(n_components=2)
+    Z = pls.fit_transform(X, y)
+    assert Z.shape == (120, 2)
+    reconstructed = pls.inverse_transform(Z)
+    assert reconstructed.shape == (120, 4)
+
+    cancer_X, cancer_y = load_breast_cancer_data()
+    from sklearn.tree import DecisionTreeClassifier
+
+    calibrated = BetaCalibratedClassifier(
+        DecisionTreeClassifier(max_depth=2, random_state=RANDOM_STATE),
+        cv=3,
+        random_state=RANDOM_STATE,
+    ).fit(cancer_X.iloc[:300], cancer_y.iloc[:300])
+    proba = calibrated.predict_proba(cancer_X.iloc[300:360])
+    assert proba.shape == (60, 2)
+    assert np.allclose(proba.sum(axis=1), 1.0)
+    assert np.all((proba >= 0.0) & (proba <= 1.0))
+    labels = calibrated.predict(cancer_X.iloc[300:360])
+    assert set(np.unique(labels)).issubset({0, 1})
 
 
 def test_format_table_and_jsonable() -> None:

@@ -38,29 +38,93 @@ def classification_metrics(
     y_pred: np.ndarray | pd.Series,
     y_score: np.ndarray | pd.Series | None = None,
 ) -> dict[str, float]:
-    """Compute threshold and probability metrics for binary classification."""
+    """Compute threshold and probability metrics for binary or multiclass tasks.
+
+    For binary tasks ``y_score`` is a 1-D probability vector for class 1.  For
+    multiclass tasks it may be a 2-D ``(n_samples, n_classes)`` probability
+    matrix, in which case macro-averaged precision/recall/F1 and one-vs-rest
+    ROC-AUC/PR-AUC are reported.
+    """
     y_true_arr = np.asarray(y_true).astype(int).ravel()
     y_pred_arr = np.asarray(y_pred).astype(int).ravel()
+    classes = np.unique(y_true_arr)
+    multiclass = len(classes) > 2
     out: dict[str, float] = {
         "accuracy": _safe_float(accuracy_score(y_true_arr, y_pred_arr)),
-        "precision": _safe_float(precision_score(y_true_arr, y_pred_arr, zero_division=0)),
-        "recall": _safe_float(recall_score(y_true_arr, y_pred_arr, zero_division=0)),
-        "f1": _safe_float(f1_score(y_true_arr, y_pred_arr, zero_division=0)),
+        "precision": _safe_float(
+            precision_score(
+                y_true_arr,
+                y_pred_arr,
+                average="macro" if multiclass else "binary",
+                zero_division=0,
+            )
+        ),
+        "recall": _safe_float(
+            recall_score(
+                y_true_arr,
+                y_pred_arr,
+                average="macro" if multiclass else "binary",
+                zero_division=0,
+            )
+        ),
+        "f1": _safe_float(
+            f1_score(
+                y_true_arr,
+                y_pred_arr,
+                average="macro" if multiclass else "binary",
+                zero_division=0,
+            )
+        ),
         "specificity": float("nan"),
         "roc_auc": float("nan"),
         "pr_auc": float("nan"),
         "log_loss": float("nan"),
         "brier_score": float("nan"),
     }
-    tn = int(np.sum((y_true_arr == 0) & (y_pred_arr == 0)))
-    fp = int(np.sum((y_true_arr == 0) & (y_pred_arr == 1)))
-    out["specificity"] = _safe_float(tn / (tn + fp)) if (tn + fp) else float("nan")
+    if not multiclass:
+        tn = int(np.sum((y_true_arr == 0) & (y_pred_arr == 0)))
+        fp = int(np.sum((y_true_arr == 0) & (y_pred_arr == 1)))
+        out["specificity"] = _safe_float(tn / (tn + fp)) if (tn + fp) else float("nan")
 
-    if y_score is not None and len(np.unique(y_true_arr)) == 2:
-        scores = np.asarray(y_score, dtype=float).ravel()
-        out["roc_auc"] = _safe_float(roc_auc_score(y_true_arr, scores))
-        out["pr_auc"] = _safe_float(average_precision_score(y_true_arr, scores))
-        clipped = np.clip(scores, 1e-6, 1.0 - 1e-6)
+    if y_score is None:
+        return out
+    scores = np.asarray(y_score, dtype=float)
+    if multiclass:
+        if scores.ndim == 2 and scores.shape[1] == len(classes):
+            proba = np.clip(scores, 1e-6, 1.0)
+            proba = proba / proba.sum(axis=1, keepdims=True)
+            one_hot = (y_true_arr[:, None] == classes[None, :]).astype(float)
+            out["brier_score"] = _safe_float(np.mean(np.sum((proba - one_hot) ** 2, axis=1)))
+            try:
+                out["log_loss"] = _safe_float(log_loss(y_true_arr, proba, labels=classes))
+            except Exception:
+                pass
+            try:
+                out["roc_auc"] = _safe_float(
+                    roc_auc_score(
+                        y_true_arr,
+                        proba,
+                        multi_class="ovr",
+                        average="macro",
+                        labels=classes,
+                    )
+                )
+            except Exception:
+                pass
+            aps = []
+            for idx, cls in enumerate(classes):
+                try:
+                    aps.append(average_precision_score((y_true_arr == cls).astype(int), proba[:, idx]))
+                except Exception:
+                    pass
+            if aps:
+                out["pr_auc"] = _safe_float(np.mean(aps))
+        return out
+    if len(classes) == 2:
+        flat = scores.ravel()
+        out["roc_auc"] = _safe_float(roc_auc_score(y_true_arr, flat))
+        out["pr_auc"] = _safe_float(average_precision_score(y_true_arr, flat))
+        clipped = np.clip(flat, 1e-6, 1.0 - 1e-6)
         out["log_loss"] = _safe_float(log_loss(y_true_arr, clipped, labels=[0, 1]))
         out["brier_score"] = _safe_float(brier_score_loss(y_true_arr, clipped))
     return out

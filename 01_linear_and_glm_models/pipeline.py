@@ -1,16 +1,18 @@
 """Module 01 — Linear and Generalized Linear Models.
 
-Benchmarks OLS, Ridge, Lasso, ElasticNet, Huber (California Housing regression),
-Logistic Regression (synthetic credit default) and Poisson/Tweedie GLMs
-(synthetic insurance claims).  All preprocessing lives inside sklearn
-Pipelines / ColumnTransformers so that imputers, scalers and encoders are fit
-on training folds only.
+Benchmarks OLS, Polynomial, Ridge, Lasso, ElasticNet, Huber, SGD, Bayesian
+Ridge, ARD and Quantile regression (California Housing), Logistic Regression and
+SGD classification (synthetic credit default), Softmax Regression (Iris), and
+Poisson/Tweedie GLMs (synthetic insurance claims).  All preprocessing lives
+inside sklearn Pipelines / ColumnTransformers so that imputers, scalers and
+encoders are fit on training folds only.
 """
 from __future__ import annotations
 
 import json
 import sys
 import time
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,8 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import (
+    ARDRegression,
+    BayesianRidge,
     ElasticNet,
     HuberRegressor,
     Lasso,
@@ -27,11 +31,13 @@ from sklearn.linear_model import (
     LogisticRegression,
     PoissonRegressor,
     Ridge,
+    SGDClassifier,
+    SGDRegressor,
     TweedieRegressor,
 )
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, PolynomialFeatures, StandardScaler
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -41,20 +47,25 @@ from utils import (
     classification_metrics,
     format_benchmark_table,
     load_california_housing,
+    load_iris_data,
     load_synthetic_credit,
     load_synthetic_insurance_claims,
     plot_calibration_curves,
     plot_regression_diagnostics,
     plot_roc_pr_curves,
+    SMQuantileRegressor,
     regression_metrics,
     to_jsonable,
 )
 
+warnings.filterwarnings("ignore", message=".*'C' was deprecated.*")
+
 MODULE_NAME = "01_linear_and_glm_models"
 TITLE = "Linear & Generalized Linear Models"
 DESCRIPTION = (
-    "The transparent workhorses of applied statistics: penalized and ordinary "
-    "least squares, logistic regression, and count/severity GLMs."
+    "The transparent workhorses of applied statistics: ordinary, polynomial, "
+    "penalized and stochastic-gradient linear models, logistic/softmax classification, "
+    "and count/severity GLMs."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -69,6 +80,26 @@ TRADEOFFS = [
         "missing_values": "No — impute first",
         "interpretability": "High (coefficients, inference)",
         "key_hyperparameters": "fit_intercept",
+    },
+    {
+        "algorithm": "Polynomial Regression",
+        "production_status": "[Foundational]",
+        "training_speed": "Fast; closed-form least squares on engineered interaction features",
+        "inference_latency": "Microseconds (degree-2 feature expansion + dot product)",
+        "scalability": "Moderate; feature count grows combinatorially with degree",
+        "missing_values": "No — impute before expanding features",
+        "interpretability": "Moderate (curved/interaction effects, less direct than linear coefficients)",
+        "key_hyperparameters": "degree, interaction_only, include_bias",
+    },
+    {
+        "algorithm": "SGD Regressor",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast; O(n · p) online stochastic updates",
+        "inference_latency": "Microseconds",
+        "scalability": "Excellent; supports online / out-of-core learning with partial_fit",
+        "missing_values": "No — impute first",
+        "interpretability": "High (linear coefficients, learning rate diagnostics)",
+        "key_hyperparameters": "loss, penalty, alpha, learning_rate, eta0, early_stopping",
     },
     {
         "algorithm": "Ridge",
@@ -111,6 +142,36 @@ TRADEOFFS = [
         "key_hyperparameters": "epsilon, alpha, max_iter",
     },
     {
+        "algorithm": "Bayesian Ridge",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast (evidence maximisation over precision hyperparameters)",
+        "inference_latency": "Microseconds, plus predictive variance",
+        "scalability": "High; scales like Ridge",
+        "missing_values": "No — impute first",
+        "interpretability": "High (posterior mean + uncertainty)",
+        "key_hyperparameters": "alpha_1, alpha_2, lambda_1, lambda_2, max_iter",
+    },
+    {
+        "algorithm": "ARD Regression",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate (iterative evidence maximisation per feature)",
+        "inference_latency": "Microseconds, sparse coefficient vector",
+        "scalability": "Good; one precision parameter per feature",
+        "missing_values": "No — impute first",
+        "interpretability": "High (automatic relevance / sparse linear model)",
+        "key_hyperparameters": "alpha_1, alpha_2, lambda_1, lambda_2, max_iter, threshold_lambda",
+    },
+    {
+        "algorithm": "Quantile Regression",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate (linear programming / IRLS on pinball loss)",
+        "inference_latency": "Microseconds (linear prediction)",
+        "scalability": "Moderate; heavier than least squares for very large n or p",
+        "missing_values": "No — impute first",
+        "interpretability": "High (conditional quantiles and prediction intervals)",
+        "key_hyperparameters": "quantile, max_iter",
+    },
+    {
         "algorithm": "Logistic Regression",
         "production_status": "[Production Workhorse]",
         "training_speed": "Fast (lbfgs / saga)",
@@ -119,6 +180,26 @@ TRADEOFFS = [
         "missing_values": "No — impute first",
         "interpretability": "High (log-odds coefficients)",
         "key_hyperparameters": "C, penalty, class_weight, solver",
+    },
+    {
+        "algorithm": "SGD Classifier",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast; stochastic gradient updates with early stopping",
+        "inference_latency": "Microseconds",
+        "scalability": "Excellent; streaming and large-scale linear classification",
+        "missing_values": "No — impute first",
+        "interpretability": "High (linear log-odds weights; loss selectable)",
+        "key_hyperparameters": "loss, penalty, alpha, learning_rate, eta0, early_stopping",
+    },
+    {
+        "algorithm": "Softmax Regression",
+        "production_status": "[Foundational]",
+        "training_speed": "Fast (L-BFGS / multinomial logistic regression)",
+        "inference_latency": "Microseconds",
+        "scalability": "High; probabilistic multiclass linear baseline",
+        "missing_values": "No — impute first",
+        "interpretability": "High (per-class coefficients on log-odds scale)",
+        "key_hyperparameters": "C, solver, max_iter, class_weight",
     },
     {
         "algorithm": "Poisson GLM",
@@ -165,10 +246,12 @@ def load_data() -> dict[str, Any]:
     X_housing, y_housing = load_california_housing()
     X_credit, y_credit = load_synthetic_credit()
     X_insurance, y_count, y_amount = load_synthetic_insurance_claims()
+    X_iris, y_iris = load_iris_data()
     return {
         "housing": (X_housing, y_housing),
         "credit": (X_credit, y_credit),
         "insurance": (X_insurance, y_count, y_amount),
+        "iris": (X_iris, y_iris),
     }
 
 
@@ -259,6 +342,7 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
     )
     housing_estimators: list[tuple[str, Any, str]] = [
         ("OLS", LinearRegression(), "[Foundational]"),
+        ("Polynomial Regression", None, "[Foundational]"),
         ("Ridge", Ridge(alpha=1.0, random_state=RANDOM_STATE), "[Production Workhorse]"),
         ("Lasso", Lasso(alpha=0.01, max_iter=10_000, random_state=RANDOM_STATE), "[Specialized]"),
         (
@@ -267,10 +351,37 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
             "[Production Workhorse]",
         ),
         ("Huber Regression", HuberRegressor(epsilon=1.35, alpha=0.0001, max_iter=1000), "[Specialized]"),
+        ("SGD Regressor", SGDRegressor(
+            loss="squared_error",
+            penalty="l2",
+            alpha=1e-4,
+            max_iter=3000,
+            tol=1e-4,
+            learning_rate="invscaling",
+            eta0=0.01,
+            power_t=0.25,
+            early_stopping=True,
+            validation_fraction=0.1,
+            n_iter_no_change=5,
+            random_state=RANDOM_STATE,
+        ), "[Specialized]"),
+        ("Bayesian Ridge", BayesianRidge(), "[Specialized]"),
+        ("ARD Regression", ARDRegression(max_iter=300), "[Specialized]"),
+        ("Quantile Regression", SMQuantileRegressor(quantile=0.5, max_iter=2000), "[Specialized]"),
     ]
     housing_preds: dict[str, np.ndarray] = {}
     for name, estimator, status in housing_estimators:
-        pipe = Pipeline([("prep", build_preprocessor(X_h_tr, scale=True)), ("model", estimator)])
+        if name == "Polynomial Regression":
+            pipe = Pipeline(
+                [
+                    ("prep", build_preprocessor(X_h_tr, scale=True)),
+                    ("poly", PolynomialFeatures(degree=2, include_bias=False)),
+                    ("poly_scale", StandardScaler()),
+                    ("model", LinearRegression()),
+                ]
+            )
+        else:
+            pipe = Pipeline([("prep", build_preprocessor(X_h_tr, scale=True)), ("model", estimator)])
         t0 = time.perf_counter()
         pipe.fit(X_h_tr, y_h_tr)
         fit_time = time.perf_counter() - t0
@@ -285,41 +396,99 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
         )
     predictions["housing"] = {"y_true": np.asarray(y_h_te), "preds": housing_preds}
 
-    # ---- Classification: Logistic Regression ------------------------------
+    # ---- Classification: Logistic Regression & SGD Classifier -------------
     X_c, y_c = data["credit"]
     X_c_tr, X_c_te, y_c_tr, y_c_te = train_test_split(
         X_c, y_c, test_size=0.2, stratify=y_c, random_state=RANDOM_STATE
     )
-    logit = Pipeline(
+    credit_specs: list[tuple[str, Any, str]] = [
+        (
+            "Logistic Regression",
+            LogisticRegression(
+                C=1.0, max_iter=2000, class_weight="balanced", random_state=RANDOM_STATE
+            ),
+            "[Production Workhorse]",
+        ),
+        (
+            "SGD Classifier",
+            SGDClassifier(
+                loss="log_loss",
+                penalty="l2",
+                alpha=1e-4,
+                max_iter=3000,
+                tol=1e-4,
+                class_weight="balanced",
+                random_state=RANDOM_STATE,
+            ),
+            "[Specialized]",
+        ),
+    ]
+    for name, estimator, status in credit_specs:
+        pipe = Pipeline([("prep", build_preprocessor(X_c_tr, scale=True)), ("model", estimator)])
+        t0 = time.perf_counter()
+        pipe.fit(X_c_tr, y_c_tr)
+        fit_time = time.perf_counter() - t0
+        t0 = time.perf_counter()
+        prob = pipe.predict_proba(X_c_te)[:, 1]
+        pred = (prob >= 0.5).astype(int)
+        predict_time = time.perf_counter() - t0
+        metrics = classification_metrics(y_c_te, pred, prob)
+        models[name] = pipe
+        if name == "Logistic Regression":
+            predictions["credit"] = {
+                "y_true": np.asarray(y_c_te),
+                "y_prob": prob,
+                "y_pred": pred,
+            }
+        rows.append(
+            _row(
+                name,
+                "classification",
+                "Synthetic Credit Default",
+                status,
+                fit_time,
+                predict_time,
+                **metrics,
+            )
+        )
+
+    # ---- Multiclass: Softmax (multinomial logistic) Regression ------------
+    X_ir, y_ir = data["iris"]
+    X_ir_tr, X_ir_te, y_ir_tr, y_ir_te = train_test_split(
+        X_ir, y_ir, test_size=0.2, stratify=y_ir, random_state=RANDOM_STATE
+    )
+    softmax_pipe = Pipeline(
         [
-            ("prep", build_preprocessor(X_c_tr, scale=True)),
+            ("prep", build_preprocessor(X_ir_tr, scale=True)),
             (
                 "model",
-                LogisticRegression(
-                    C=1.0, max_iter=2000, class_weight="balanced", random_state=RANDOM_STATE
-                ),
+                LogisticRegression(C=1.0, max_iter=2000, random_state=RANDOM_STATE),
             ),
         ]
     )
     t0 = time.perf_counter()
-    logit.fit(X_c_tr, y_c_tr)
+    softmax_pipe.fit(X_ir_tr, y_ir_tr)
     fit_time = time.perf_counter() - t0
     t0 = time.perf_counter()
-    prob = logit.predict_proba(X_c_te)[:, 1]
-    pred = (prob >= 0.5).astype(int)
+    iris_proba = softmax_pipe.predict_proba(X_ir_te)
+    iris_pred = softmax_pipe.predict(X_ir_te)
     predict_time = time.perf_counter() - t0
-    metrics = classification_metrics(y_c_te, pred, prob)
-    models["Logistic Regression"] = logit
-    predictions["credit"] = {"y_true": np.asarray(y_c_te), "y_prob": prob, "y_pred": pred}
+    iris_metrics = classification_metrics(y_ir_te, iris_pred, iris_proba)
+    models["Softmax Regression"] = softmax_pipe
+    predictions["iris"] = {
+        "y_true": np.asarray(y_ir_te),
+        "y_prob": np.asarray(iris_proba),
+        "y_pred": np.asarray(iris_pred),
+    }
     rows.append(
         _row(
-            "Logistic Regression",
-            "classification",
-            "Synthetic Credit Default",
-            "[Production Workhorse]",
+            "Softmax Regression",
+            "multiclass_classification",
+            "Iris",
+            "[Foundational]",
             fit_time,
             predict_time,
-            **metrics,
+            **iris_metrics,
         )
     )
 
@@ -430,12 +599,16 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         "primary_metric": "roc_auc",
         "higher_is_better": True,
         "default_model": "Logistic Regression",
-        "datasets": ["California Housing", "Synthetic Credit Default", "Synthetic Insurance Claims"],
+        "datasets": ["California Housing", "Synthetic Credit Default", "Iris", "Synthetic Insurance Claims"],
         "input_schema": CREDIT_SCHEMA,
         "tradeoffs": TRADEOFFS,
         "benchmark": to_jsonable(benchmark.to_dict(orient="records")),
         "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "plots/roc_pr.png", "plots/calibration.png", "plots/ridge_diagnostics.png"],
-        "notes": "Poisson GLM is evaluated on claim counts; Tweedie GLM (power=1.5) is evaluated on aggregate claim amount.",
+        "notes": (
+            "Poisson GLM is evaluated on claim counts; Tweedie GLM (power=1.5) is evaluated on aggregate claim amount. "
+            "Polynomial Regression is a degree-2 expansion on California Housing, SGD Regressor/Classifier are online linear baselines, "
+            "and Softmax Regression is evaluated on the three-class Iris dataset (macro-averaged precision/recall/F1 and OVR ROC-AUC)."
+        ),
     }
     (out / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     return out
@@ -448,7 +621,7 @@ def predict_live(models: dict[str, Any], inputs: dict[str, Any], model_name: str
     if model is None:
         raise KeyError(f"Unknown model '{name}'. Available: {sorted(models)}")
     row = pd.DataFrame([inputs])
-    if name == "Logistic Regression":
+    if name in {"Logistic Regression", "SGD Classifier"}:
         prob = float(model.predict_proba(row)[0, 1])
         label = "Likely default" if prob >= 0.5 else "Low default risk"
         return {
@@ -458,6 +631,21 @@ def predict_live(models: dict[str, Any], inputs: dict[str, Any], model_name: str
             "score": prob,
             "label": label,
             "details": {"model": name, "threshold": 0.5},
+        }
+    if name == "Softmax Regression":
+        proba = model.predict_proba(row)[0]
+        class_idx = int(np.argmax(proba))
+        species = ["setosa", "versicolor", "virginica"]
+        return {
+            "task": "multiclass_classification",
+            "prediction": class_idx,
+            "probability": float(proba[class_idx]),
+            "score": float(proba[class_idx]),
+            "label": f"Iris species: {species[class_idx]}",
+            "details": {
+                "model": name,
+                "class_probabilities": {species[i]: float(p) for i, p in enumerate(proba)},
+            },
         }
     pred = float(model.predict(row)[0])
     label = "Predicted claim count" if name == "Poisson GLM" else "Predicted claim amount ($)" if name == "Tweedie GLM" else "Predicted median house value ($100k)"

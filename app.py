@@ -38,14 +38,14 @@ MODULES: dict[str, dict[str, str]] = {
         "tag": "01",
         "icon": "📐",
         "title": "Linear & Generalized Linear Models",
-        "short": "OLS · Ridge · Lasso · ElasticNet · Huber · Logistic · Poisson · Tweedie",
+        "short": "OLS · Polynomial · Ridge · Lasso · ElasticNet · Huber · SGD · Bayesian Ridge · ARD · Quantile · Logistic · Softmax · Poisson · Tweedie",
         "description": "Transparent linear, robust, penalized and GLM baselines for regression, classification, counts and insurance severity.",
     },
     "02_probabilistic_and_margin": {
         "tag": "02",
         "icon": "🎯",
         "title": "Probabilistic & Margin-Based Classifiers",
-        "short": "Gaussian / Multinomial / Complement NB · Linear / RBF / Poly SVM · Gaussian Process",
+        "short": "Gaussian / Multinomial / Complement NB · LDA / QDA · Linear / RBF / Poly SVM · Gaussian Process · LinearSVR / SVR",
         "description": "Generative Bayes baselines, maximum-margin kernel machines and Bayesian Gaussian processes on breast-cancer diagnosis.",
     },
     "03_instance_and_neighbor_models": {
@@ -59,7 +59,7 @@ MODULES: dict[str, dict[str, str]] = {
         "tag": "04",
         "icon": "🌳",
         "title": "Decision Trees & Bagging Ensembles",
-        "short": "CART Gini / Entropy · Random Forest · Extra Trees",
+        "short": "CART (Gini) · Bagging · Pasting · Random Patches · Random Subspaces · Random Forest · Extra Trees",
         "description": "From interpretable recursive partitioning to variance-reducing bootstrap aggregation on credit default.",
     },
     "05_gradient_boosting_production": {
@@ -73,14 +73,14 @@ MODULES: dict[str, dict[str, str]] = {
         "tag": "06",
         "icon": "🔵",
         "title": "Clustering & Customer Segmentation",
-        "short": "K-Means · MiniBatch K-Means · GMM · DBSCAN · HDBSCAN · Spectral · OPTICS · Hierarchical · Fuzzy C-Means",
+        "short": "K-Means · MiniBatch K-Means · GMM · Bayesian GMM · MeanShift · BIRCH · Affinity Propagation · DBSCAN · HDBSCAN · Spectral · OPTICS · Hierarchical · Fuzzy C-Means",
         "description": "Centroid, mixture, density, spectral, ordering and fuzzy partitions compared with internal validity metrics.",
     },
     "07_dimensionality_and_manifolds": {
         "tag": "07",
         "icon": "🧬",
         "title": "Dimensionality Reduction & Manifold Learning",
-        "short": "PCA · Incremental / Kernel PCA · Truncated SVD · FastICA · Factor Analysis · t-SNE · UMAP · Mutual Info",
+        "short": "PCA · Incremental / Kernel PCA · Truncated SVD · FastICA · Factor Analysis · NMF · PLS · Isomap · LLE · Classical MDS · Gaussian RP · t-SNE · UMAP · Mutual Info",
         "description": "Linear, latent-factor, kernel, sparse, neighbourhood and information-theoretic projections of 30-dimensional cancer features.",
     },
     "08_anomaly_and_association": {
@@ -94,33 +94,42 @@ MODULES: dict[str, dict[str, str]] = {
         "tag": "09",
         "icon": "📈",
         "title": "Time-Series Forecasting",
-        "short": "ARIMA · SARIMAX · Holt-Winters · Theta · Prophet · Lag-Feature LightGBM",
+        "short": "ARIMA · SARIMAX · Holt-Winters · Theta · Croston · Prophet · Lag-Feature LightGBM",
         "description": "Classical state-space, exponential smoothing and Theta against Prophet and recursive gradient-boosted lag features.",
     },
     "10_calibration_and_meta_ensembles": {
         "tag": "10",
         "icon": "⚖️",
         "title": "Calibration, Meta-Ensembles & Conformal Prediction",
-        "short": "[MODERN CORE] Stacking · Voting · Platt / Isotonic · Conformal sets & intervals",
+        "short": "[MODERN CORE] Stacking · Soft / Hard Voting · Platt / Isotonic / Beta · Conformal sets & intervals · CQR",
         "description": "Meta-ensembles, reliability calibration judged by Brier score, and distribution-free conformal prediction.",
+    },
+    "11_deep_learning_and_rl": {
+        "tag": "11",
+        "icon": "🧠",
+        "title": "Deep Learning & Reinforcement Learning",
+        "short": "[OPTIONAL TF/KERAS] MLP Classifier / Regressor · CNN · Residual CNN · SimpleRNN / LSTM / GRU · Transformer Encoder · Autoencoder · VAE · GAN · Q-Learning · DQN",
+        "description": "Keras/TensorFlow neural networks for tabular, image, sequence and generative tasks plus tabular Q-learning and a Deep Q-Network on a gridworld.",
     },
 }
 
 LIVE_MODELS: dict[str, list[str]] = {
-    "01_linear_and_glm_models": ["Logistic Regression"],
+    "01_linear_and_glm_models": ["Logistic Regression", "SGD Classifier"],
     "02_probabilistic_and_margin": [
         "RBF SVM",
         "Linear SVM",
         "Polynomial SVM",
+        "Linear Discriminant Analysis",
+        "Quadratic Discriminant Analysis",
         "Gaussian Naive Bayes",
         "Multinomial Naive Bayes",
         "Complement Naive Bayes",
         "Gaussian Process Classifier",
     ],
     "03_instance_and_neighbor_models": ["KNN Classifier", "Radius Neighbors"],
-    "04_trees_and_bagging": ["Random Forest", "Extra Trees", "Decision Tree (Gini)", "Decision Tree (Entropy)"],
+    "04_trees_and_bagging": ["Random Forest", "Extra Trees", "Decision Tree (CART, Gini)", "Bagging Classifier", "Pasting Classifier", "Random Patches (Bagging)", "Random Subspaces (Bagging)"],
     "05_gradient_boosting_production": ["AdaBoost", "GradientBoosting", "HistGradientBoosting", "XGBoost", "LightGBM", "CatBoost"],
-    "06_clustering_and_segmentation": ["K-Means", "MiniBatch K-Means", "Gaussian Mixture", "Fuzzy C-Means"],
+    "06_clustering_and_segmentation": ["K-Means", "MiniBatch K-Means", "Gaussian Mixture", "Bayesian Gaussian Mixture", "MeanShift", "BIRCH", "Affinity Propagation", "Fuzzy C-Means"],
     "07_dimensionality_and_manifolds": [
         "PCA + Logistic Regression",
         "Incremental PCA + Logistic Regression",
@@ -130,10 +139,16 @@ LIVE_MODELS: dict[str, list[str]] = {
         "Mutual Info + Logistic Regression",
         "FastICA + Logistic Regression",
         "Factor Analysis + Logistic Regression",
+        "NMF + Logistic Regression",
+        "PLS Regression + Logistic Regression",
+        "Isomap + Logistic Regression",
+        "Locally Linear Embedding (LLE) + Logistic Regression",
+        "Gaussian Random Projection + Logistic Regression",
     ],
     "08_anomaly_and_association": ["Isolation Forest", "One-Class SVM", "Local Outlier Factor", "Elliptic Envelope"],
     "09_time_series_forecasting": ["LightGBM Forecaster"],
-    "10_calibration_and_meta_ensembles": ["Stacking", "Voting", "Platt Calibration", "Isotonic Calibration"],
+    "10_calibration_and_meta_ensembles": ["Stacking", "Soft Voting", "Hard Voting", "Platt Calibration", "Isotonic Calibration", "Beta Calibration"],
+    "11_deep_learning_and_rl": ["MLP Classifier"],
 }
 
 STATUS_COLORS = {
@@ -274,8 +289,8 @@ with st.sidebar:
         st.rerun()
     st.caption("Artifacts live in `artifacts/` and are git-ignored; the app recreates them on demand.")
     st.divider()
-    st.markdown("**Sibling repository**")
-    st.markdown("[→ dl-foundry](../dl-foundry) · deep learning companion")
+    st.markdown("**Deep learning**")
+    st.markdown("Module 11 is optional and requires `requirements-dl.txt`.")
 
 ensure_artifacts(module_name)
 meta_path, bench_path, models_path = artifact_paths(module_name)
@@ -293,7 +308,7 @@ st.markdown(
     <div class="hero">
       <h1>{info['icon']} ML-Foundry · {info['title']}</h1>
       <p>{info['description']}</p>
-      <span class="pill">Module {info['tag']} / 10</span>
+      <span class="pill">Module {info['tag']} / 11</span>
       <span class="pill">{metadata.get('task', 'machine learning')}</span>
       <span class="pill">{len(benchmark)} benchmark rows</span>
       <span class="pill">RANDOM_STATE = 42</span>
@@ -438,7 +453,7 @@ with tab_bench:
                 st.dataframe(rules.style.format({"support": "{:.4f}", "confidence": "{:.4f}", "lift": "{:.3f}"}), width="stretch", hide_index=True)
                 extras_written = True
     if module_name == "10_calibration_and_meta_ensembles":
-        st.markdown('<div class="section-title">Platt vs Isotonic (Brier score / log-loss)</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-title">Platt vs Isotonic vs Beta calibration (Brier score / log-loss)</div>', unsafe_allow_html=True)
         calib = pd.DataFrame(metadata.get("calibration_comparison", []))
         if len(calib):
             st.dataframe(calib.style.format({c: "{:.4f}" for c in calib.select_dtypes("number").columns}), width="stretch", hide_index=True)
@@ -447,7 +462,8 @@ with tab_bench:
         st.markdown(
             f"**Conformal:** alpha={conformal.get('alpha')} · classification coverage={format_number(conformal.get('classification_coverage'))} "
             f"(target {format_number(conformal.get('target_coverage'))}) · avg set size={format_number(conformal.get('classification_avg_set_size'))} · "
-            f"regression coverage={format_number(conformal.get('regression_coverage'))} · avg width={format_number(conformal.get('regression_avg_width'))}"
+            f"regression coverage={format_number(conformal.get('regression_coverage'))} · avg width={format_number(conformal.get('regression_avg_width'))} · "
+            f"CQR coverage={format_number(conformal.get('cqr_coverage'))} · CQR avg width={format_number(conformal.get('cqr_avg_width'))}"
         )
 
     st.markdown('<div class="section-title">Diagnostic plots</div>', unsafe_allow_html=True)
@@ -603,8 +619,8 @@ st.markdown(
     """
     <hr style="margin-top:2.2rem;border:none;border-top:1px solid #e2e8f0">
     <div class="muted">
-      ML-Foundry · built for reproducible benchmarking and production-minded tabular ML.
-      Companion deep-learning repository: <a href="../dl-foundry">dl-foundry</a>.
+      ML-Foundry · built for reproducible benchmarking and production-minded ML, from classical statistics to deep learning.
+      Deep-learning module 11 requires the optional <code>requirements-dl.txt</code> extras.
     </div>
     """,
     unsafe_allow_html=True,

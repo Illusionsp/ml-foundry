@@ -3,10 +3,10 @@
 Demonstrates four production-critical ideas on an imbalanced credit-default
 task and a regression conformal check:
 
-* Stacking and soft Voting meta-ensembles
-* Platt (sigmoid) vs Isotonic probability calibration, judged by Brier score
+* Stacking and soft/hard Voting meta-ensembles
+* Platt (sigmoid), Isotonic and Beta probability calibration, judged by Brier score
 * Split-conformal prediction sets for classification (with finite-sample
-  coverage guarantee) and split-conformal intervals for regression
+  coverage guarantee), split-conformal intervals and CQR for regression
 """
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ if __package__ in (None, ""):
 
 from utils import (
     RANDOM_STATE,
+    BetaCalibratedClassifier,
     classification_metrics,
     format_benchmark_table,
     load_california_housing,
@@ -51,8 +52,8 @@ warnings.filterwarnings("ignore")
 MODULE_NAME = "10_calibration_and_meta_ensembles"
 TITLE = "Calibration, Meta-Ensembles & Conformal Prediction"
 DESCRIPTION = (
-    "[MODERN CORE] Stacking, soft voting, Platt vs Isotonic calibration, and "
-    "distribution-free conformal prediction sets and intervals."
+    "[MODERN CORE] Stacking, soft/hard voting, Platt vs Isotonic vs Beta calibration, "
+    "and distribution-free conformal prediction sets, intervals and CQR."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -69,14 +70,24 @@ TRADEOFFS = [
         "key_hyperparameters": "estimators, final_estimator, cv, stack_method, passthrough",
     },
     {
-        "algorithm": "Voting Classifier",
+        "algorithm": "Soft Voting",
         "production_status": "[Production Workhorse]",
         "training_speed": "Fast; base learners fit independently",
         "inference_latency": "Moderate; all base learners",
         "scalability": "High; embarrassingly parallel",
         "missing_values": "Inherits base pipelines (imputed here)",
         "interpretability": "Moderate",
-        "key_hyperparameters": "estimators, voting (soft/hard), weights",
+        "key_hyperparameters": "estimators, weights",
+    },
+    {
+        "algorithm": "Hard Voting",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast; base learners fit independently",
+        "inference_latency": "Moderate; all base learners",
+        "scalability": "High; embarrassingly parallel",
+        "missing_values": "Inherits base pipelines (imputed here)",
+        "interpretability": "Moderate",
+        "key_hyperparameters": "estimators, weights",
     },
     {
         "algorithm": "Platt Scaling (sigmoid)",
@@ -99,6 +110,16 @@ TRADEOFFS = [
         "key_hyperparameters": "base estimator, cv, method='isotonic', out_of_bounds",
     },
     {
+        "algorithm": "Beta Calibration",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate; out-of-fold base predictions + 2-feature logistic fit",
+        "inference_latency": "Negligible",
+        "scalability": "High",
+        "missing_values": "Inherits base model",
+        "interpretability": "High (log-probability and log-complement calibration map)",
+        "key_hyperparameters": "base estimator, cv, calibrator regularization",
+    },
+    {
         "algorithm": "Conformal Prediction",
         "production_status": "[Specialized]",
         "training_speed": "Fast; one extra calibration pass",
@@ -107,6 +128,16 @@ TRADEOFFS = [
         "missing_values": "Inherits base model",
         "interpretability": "High (explicit coverage guarantee and set/interval size)",
         "key_hyperparameters": "alpha, calibration size, nonconformity score, base model",
+    },
+    {
+        "algorithm": "CQR (Conformalized Quantile Regression)",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate; fits lower and upper quantile regressors",
+        "inference_latency": "Low; two quantile predictions + calibration offset",
+        "scalability": "Excellent; adaptive-width intervals, wraps any quantile model",
+        "missing_values": "Inherits base quantile model (native HGB handling)",
+        "interpretability": "High (explicit coverage with feature-dependent interval width)",
+        "key_hyperparameters": "alpha, quantile levels, base quantile model",
     },
 ]
 
@@ -255,9 +286,27 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
     t0 = time.perf_counter()
     prob_vote = vote.predict_proba(X_test)[:, 1]
     predict_time = time.perf_counter() - t0
-    probs["Voting"] = prob_vote
-    models["Voting"] = vote
-    rows.append(_classification_row("Voting", "classification", "Synthetic Credit Default", "[Production Workhorse]", y_test_arr, prob_vote, fit_time, predict_time))
+    probs["Soft Voting"] = prob_vote
+    models["Soft Voting"] = vote
+    rows.append(_classification_row("Soft Voting", "classification", "Synthetic Credit Default", "[Production Workhorse]", y_test_arr, prob_vote, fit_time, predict_time))
+
+    # ---- Hard Voting -------------------------------------------------------
+    hard_vote = Pipeline(
+        [
+            ("prep", build_preprocessor(X_train)),
+            ("model", VotingClassifier(estimators=_base_estimators(), voting="hard", n_jobs=-1)),
+        ]
+    )
+    t0 = time.perf_counter()
+    hard_vote.fit(X_train, y_train)
+    fit_time = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    pred_hard = hard_vote.predict(X_test).astype(int)
+    predict_time = time.perf_counter() - t0
+    prob_hard = pred_hard.astype(float)
+    probs["Hard Voting"] = prob_hard
+    models["Hard Voting"] = hard_vote
+    rows.append(_classification_row("Hard Voting", "classification", "Synthetic Credit Default", "[Specialized]", y_test_arr, prob_hard, fit_time, predict_time))
 
     # ---- Platt (sigmoid) and Isotonic calibration -------------------------
     for method, name, status in [
@@ -282,6 +331,26 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
         probs[name] = prob
         models[name] = pipe
         rows.append(_classification_row(name, "classification", "Synthetic Credit Default", status, y_test_arr, prob, fit_time, predict_time))
+
+    # ---- Beta calibration --------------------------------------------------
+    beta_base = HistGradientBoostingClassifier(
+        max_iter=250, learning_rate=0.05, max_leaf_nodes=31, class_weight="balanced", early_stopping=False, random_state=RANDOM_STATE
+    )
+    beta_pipe = Pipeline(
+        [
+            ("prep", build_preprocessor(X_train)),
+            ("model", BetaCalibratedClassifier(estimator=beta_base, cv=5, random_state=RANDOM_STATE)),
+        ]
+    )
+    t0 = time.perf_counter()
+    beta_pipe.fit(X_train, y_train)
+    fit_time = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    prob_beta = beta_pipe.predict_proba(X_test)[:, 1]
+    predict_time = time.perf_counter() - t0
+    probs["Beta Calibration"] = prob_beta
+    models["Beta Calibration"] = beta_pipe
+    rows.append(_classification_row("Beta Calibration", "classification", "Synthetic Credit Default", "[Specialized]", y_test_arr, prob_beta, fit_time, predict_time))
 
     # ---- Split-conformal classification sets ------------------------------
     X_proper, X_cal, y_proper, y_cal = train_test_split(
@@ -389,6 +458,66 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
         }
     )
 
+    # ---- CQR (Conformalized Quantile Regression) -------------------------
+    cqr_lower = HistGradientBoostingRegressor(
+        loss="quantile", quantile=0.05, max_iter=200, learning_rate=0.05, max_leaf_nodes=31,
+        l2_regularization=1.0, early_stopping=False, random_state=RANDOM_STATE,
+    )
+    cqr_upper = HistGradientBoostingRegressor(
+        loss="quantile", quantile=0.95, max_iter=200, learning_rate=0.05, max_leaf_nodes=31,
+        l2_regularization=1.0, early_stopping=False, random_state=RANDOM_STATE,
+    )
+    t0 = time.perf_counter()
+    X_hp_t = reg_pre.transform(X_h_proper)
+    X_hc_t = reg_pre.transform(X_h_cal)
+    X_ht_t = reg_pre.transform(X_h_test)
+    cqr_lower.fit(X_hp_t, y_h_proper)
+    cqr_upper.fit(X_hp_t, y_h_proper)
+    cqr_cal_lower = cqr_lower.predict(X_hc_t)
+    cqr_cal_upper = cqr_upper.predict(X_hc_t)
+    cqr_scores = np.maximum(cqr_cal_lower - np.asarray(y_h_cal), np.asarray(y_h_cal) - cqr_cal_upper)
+    q_hat_cqr = _conformal_quantile(cqr_scores, ALPHA)
+    fit_time = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    cqr_test_lower = cqr_lower.predict(X_ht_t) - q_hat_cqr
+    cqr_test_upper = cqr_upper.predict(X_ht_t) + q_hat_cqr
+    cqr_test_mid = 0.5 * (cqr_test_lower + cqr_test_upper)
+    cqr_coverage = float(np.mean((y_h_arr >= cqr_test_lower) & (y_h_arr <= cqr_test_upper)))
+    cqr_width = float(np.mean(cqr_test_upper - cqr_test_lower))
+    predict_time = time.perf_counter() - t0
+    cqr_metrics = regression_metrics(y_h_arr, cqr_test_mid)
+    models["CQR (Conformalized Quantile Regression)"] = {
+        "preprocessor": reg_pre,
+        "lower_model": cqr_lower,
+        "upper_model": cqr_upper,
+        "q_hat": q_hat_cqr,
+        "alpha": ALPHA,
+        "target_coverage": 1.0 - ALPHA,
+    }
+    rows.append(
+        {
+            "algorithm": "CQR (Conformalized Quantile Regression)",
+            "task": "conformal_regression",
+            "dataset": "California Housing",
+            "production_status": "[Specialized]",
+            "accuracy": np.nan,
+            "precision": np.nan,
+            "recall": np.nan,
+            "f1": np.nan,
+            "specificity": np.nan,
+            "roc_auc": np.nan,
+            "pr_auc": np.nan,
+            "log_loss": np.nan,
+            "brier_score": np.nan,
+            **cqr_metrics,
+            "coverage": cqr_coverage,
+            "avg_set_size": np.nan,
+            "avg_interval_width": cqr_width,
+            "fit_time_s": fit_time,
+            "predict_time_s": predict_time,
+        }
+    )
+
     benchmark = pd.DataFrame(rows)
     return {
         "benchmark": benchmark,
@@ -399,6 +528,9 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
             "alpha": ALPHA,
             "q_hat_classification": q_hat,
             "q_hat_regression": q_hat_reg,
+            "q_hat_cqr": q_hat_cqr,
+            "cqr_coverage": cqr_coverage,
+            "cqr_avg_width": cqr_width,
             "classification_coverage": coverage,
             "classification_avg_set_size": avg_set_size,
             "regression_coverage": reg_coverage,
@@ -411,6 +543,12 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
             "y_pred": y_h_pred[:200],
             "lower": lower[:200],
             "upper": upper[:200],
+        },
+        "cqr_interval_sample": {
+            "y_true": y_h_arr[:200],
+            "y_pred": cqr_test_mid[:200],
+            "lower": cqr_test_lower[:200],
+            "upper": cqr_test_upper[:200],
         },
         "input_schema": CREDIT_SCHEMA,
         "default_model": "Stacking",
@@ -443,7 +581,7 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         plot_roc_pr_curves(
             results["y_test"], probs, plots_dir / "roc_pr.png", title="Meta-ensembles & calibrated models — ROC / PR"
         )
-        calibration_probs = {k: probs[k] for k in ["Stacking", "Platt Calibration", "Isotonic Calibration"]}
+        calibration_probs = {k: probs[k] for k in ["Stacking", "Platt Calibration", "Isotonic Calibration", "Beta Calibration"]}
         plot_calibration_curves(
             results["y_test"], calibration_probs, plots_dir / "calibration.png", title="Reliability diagram — Platt vs Isotonic vs Stacking"
         )
@@ -472,10 +610,22 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         fig.tight_layout()
         fig.savefig(plots_dir / "conformal_regression.png", dpi=150, bbox_inches="tight")
         plt.close(fig)
+
+        cqr_sample = results["cqr_interval_sample"]
+        x = np.arange(len(cqr_sample["y_true"]))
+        fig, ax = plt.subplots(figsize=(12, 4.2))
+        ax.fill_between(x, cqr_sample["lower"], cqr_sample["upper"], color="#bbf7d0", alpha=0.5, label=f"{1 - results['conformal']['alpha']:.0%} CQR interval")
+        ax.plot(x, cqr_sample["y_true"], color="#0f172a", lw=1.6, label="Actual")
+        ax.plot(x, cqr_sample["y_pred"], color="#dc2626", lw=1.2, label="Quantile midpoint")
+        ax.set(xlabel="Test sample", ylabel="MedHouseVal ($100k)", title="CQR intervals — California Housing (first 200 test rows)")
+        ax.legend(fontsize=8)
+        fig.tight_layout()
+        fig.savefig(plots_dir / "cqr_regression.png", dpi=150, bbox_inches="tight")
+        plt.close(fig)
     except Exception as exc:  # pragma: no cover
         print(f"[warn] diagnostic plotting skipped: {exc}")
 
-    calib = benchmark[benchmark["algorithm"].isin(["Platt Calibration", "Isotonic Calibration", "Stacking", "Voting"])][["algorithm", "brier_score", "log_loss", "roc_auc", "pr_auc", "f1"]]
+    calib = benchmark[benchmark["algorithm"].isin(["Platt Calibration", "Isotonic Calibration", "Beta Calibration", "Stacking", "Soft Voting", "Hard Voting"])][["algorithm", "brier_score", "log_loss", "roc_auc", "pr_auc", "f1"]]
     metadata = {
         "module": MODULE_NAME,
         "title": TITLE,
@@ -495,17 +645,22 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
                 "target_coverage": 1.0 - results["conformal"]["alpha"],
                 "q_hat_classification": results["conformal"]["q_hat_classification"],
                 "q_hat_regression": results["conformal"]["q_hat_regression"],
+                "q_hat_cqr": results["conformal"]["q_hat_cqr"],
+                "cqr_coverage": results["conformal"]["cqr_coverage"],
+                "cqr_avg_width": results["conformal"]["cqr_avg_width"],
                 "classification_coverage": results["conformal"]["classification_coverage"],
                 "classification_avg_set_size": results["conformal"]["classification_avg_set_size"],
                 "regression_coverage": results["conformal"]["regression_coverage"],
                 "regression_avg_width": results["conformal"]["regression_avg_width"],
             }
         ),
-        "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "conformal_results.csv", "plots/roc_pr.png", "plots/calibration.png", "plots/confusion_stacking.png", "plots/conformal_sets.png", "plots/conformal_regression.png"],
+        "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "conformal_results.csv", "plots/roc_pr.png", "plots/calibration.png", "plots/confusion_stacking.png", "plots/conformal_sets.png", "plots/conformal_regression.png", "plots/cqr_regression.png"],
         "notes": (
-            "Platt (sigmoid) and Isotonic calibrators are fit with 5-fold cross-validation on the training split; Brier score and log-loss are the calibration metrics. "
+            "Platt (sigmoid), Isotonic and Beta calibrators use 5-fold out-of-fold predictions on the training split; Brier score and log-loss are the calibration metrics. "
+            "Hard Voting exposes hard labels only, so its probability column is 0/1 decisions and its Brier/log-loss are misclassification-oriented rather than calibrated. "
             "Split-conformal sets use a 20% calibration split of training and the finite-sample quantile ceil((n+1)(1-alpha))/n at alpha=0.10. "
-            "Conformal classification emits sets of size 0, 1 or 2; coverage is empirically checked on the untouched test set."
+            "Conformal classification emits sets of size 0, 1 or 2; coverage is empirically checked on the untouched test set. "
+            "CQR fits 5%/95% HistGradientBoosting quantile models and conformalizes them on the calibration split, producing feature-adaptive interval widths."
         ),
     }
     (out / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
@@ -519,7 +674,10 @@ def predict_live(models: dict[str, Any], inputs: dict[str, Any], model_name: str
         raise KeyError(f"Unknown model '{name}'. Available: {sorted(models)}")
     row = pd.DataFrame([inputs])
     point_model = models[name]
-    prob = float(point_model.predict_proba(row)[0, 1])
+    if hasattr(point_model, "predict_proba"):
+        prob = float(point_model.predict_proba(row)[0, 1])
+    else:
+        prob = float(int(point_model.predict(row)[0]))
 
     # Conformal set from the dedicated split-conformal classifier.
     conf = models["Conformal Classification"]
@@ -537,7 +695,7 @@ def predict_live(models: dict[str, Any], inputs: dict[str, Any], model_name: str
         "prediction": int(prob >= 0.5),
         "probability": prob,
         "score": prob,
-        "label": "Likely default" if prob >= 0.5 else "Low default risk",
+        "label": "Likely default" if prob >= 0.5 else ("Low default risk" if name != "Hard Voting" or prob == 0 else "Likely default"),
         "details": {
             "model": name,
             "threshold": 0.5,

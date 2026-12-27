@@ -1,12 +1,13 @@
 """Module 07 — Dimensionality Reduction and Manifold Learning.
 
 Compares PCA, Incremental PCA, Kernel PCA, Truncated SVD, FastICA, Factor
-Analysis, t-SNE, UMAP and Mutual-Information feature selection on the
-30-feature breast-cancer dataset.
+Analysis, NMF, PLS, Isomap, LLE, Classical MDS, Gaussian Random Projection,
+t-SNE, UMAP and Mutual-Information feature selection on the 30-feature
+breast-cancer dataset.
 Supervised downstream accuracy uses a leakage-safe Logistic Regression trained
 on training embeddings; trustworthiness measures local-neighbourhood fidelity.
-t-SNE is transductive, so its downstream score is cross-validated on the
-training embedding and the limitation is reported explicitly.
+t-SNE and Classical MDS are transductive, so their downstream scores are
+cross-validated on the training embedding and the limitation is reported.
 """
 from __future__ import annotations
 
@@ -22,21 +23,23 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
-from sklearn.decomposition import PCA, FactorAnalysis, FastICA, IncrementalPCA, KernelPCA, TruncatedSVD
+from sklearn.decomposition import NMF, PCA, FactorAnalysis, FastICA, IncrementalPCA, KernelPCA, TruncatedSVD
 from sklearn.feature_selection import SelectKBest, mutual_info_classif
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.manifold import TSNE, trustworthiness
+from sklearn.manifold import MDS, TSNE, Isomap, LocallyLinearEmbedding, trustworthiness
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.random_projection import GaussianRandomProjection
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from utils import (
     RANDOM_STATE,
+    PLSRegressionTransformer,
     classification_metrics,
     format_benchmark_table,
     load_breast_cancer_data,
@@ -50,7 +53,7 @@ warnings.filterwarnings("ignore")
 MODULE_NAME = "07_dimensionality_and_manifolds"
 TITLE = "Dimensionality Reduction & Manifold Learning"
 DESCRIPTION = (
-    "Linear and latent-factor projections, kernel methods, sparse SVD, neighbourhood "
+    "Linear, random-projection, latent-factor, kernel, sparse SVD, neighbourhood "
     "embeddings and information-theoretic feature selection for high-dimensional tabular data."
 )
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,6 +121,66 @@ TRADEOFFS = [
         "key_hyperparameters": "n_components, svd_method, max_iter, rotation",
     },
     {
+        "algorithm": "NMF",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate; multiplicative updates / coordinate descent",
+        "inference_latency": "Microseconds (linear projection)",
+        "scalability": "Good on non-negative features; sparse-friendly",
+        "missing_values": "No — impute first",
+        "interpretability": "High (parts-based additive basis, non-negative loadings)",
+        "key_hyperparameters": "n_components, init, beta_loss, max_iter, alpha_W, alpha_H",
+    },
+    {
+        "algorithm": "PLS Regression",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast; NIPALS / SVD on cross-covariance",
+        "inference_latency": "Microseconds",
+        "scalability": "High; especially p >> n or strongly correlated features",
+        "missing_values": "No — impute first",
+        "interpretability": "High for chemometrics/spectroscopy (latent variables correlate with y)",
+        "key_hyperparameters": "n_components, scale, max_iter, algo",
+    },
+    {
+        "algorithm": "Isomap",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate; k-NN graph + shortest paths + eigendecomposition",
+        "inference_latency": "Low–moderate (out-of-sample kernel / Nyström extension)",
+        "scalability": "Small/medium n; graph shortest paths grow with n",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate (geodesic distances unfold global manifold)",
+        "key_hyperparameters": "n_neighbors, n_components, path_method, metric",
+    },
+    {
+        "algorithm": "Locally Linear Embedding (LLE)",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate; local reconstruction weights + sparse eigenproblem",
+        "inference_latency": "Low–moderate (out-of-sample transform via local weights)",
+        "scalability": "Small/medium n; neighbour graph memory",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate (local neighbourhood geometry preserved)",
+        "key_hyperparameters": "n_neighbors, n_components, method, reg, eigen_solver",
+    },
+    {
+        "algorithm": "Classical MDS",
+        "production_status": "[Specialized]",
+        "training_speed": "Moderate; pairwise distance matrix + eigendecomposition",
+        "inference_latency": "No native transform on new points (transductive)",
+        "scalability": "Small/medium n; O(n²) distance matrix",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate (preserves global pairwise distances, not local neighbourhoods)",
+        "key_hyperparameters": "n_components, metric, dissimilarity, n_init, max_iter",
+    },
+    {
+        "algorithm": "Gaussian Random Projection",
+        "production_status": "[Specialized]",
+        "training_speed": "Very fast; random matrix multiply (no fitting objective)",
+        "inference_latency": "Microseconds (matrix multiply)",
+        "scalability": "Excellent for very high-dimensional data; Johnson–Lindenstrauss bound",
+        "missing_values": "No — impute first",
+        "interpretability": "Low (random axes; distances approximately preserved)",
+        "key_hyperparameters": "n_components, eps, random_state",
+    },
+    {
         "algorithm": "t-SNE",
         "production_status": "[Specialized]",
         "training_speed": "Slow; O(n²) or Barnes-Hut O(n log n)",
@@ -175,11 +238,16 @@ def load_data() -> tuple[pd.DataFrame, pd.Series]:
     return load_breast_cancer_data()
 
 
-def build_preprocessor(X: pd.DataFrame) -> ColumnTransformer:
-    """Median-impute numeric features and standardise for distance/variance methods."""
+def build_preprocessor(X: pd.DataFrame, non_negative: bool = False) -> ColumnTransformer:
+    """Median-impute numeric features and scale for distance/variance methods.
+
+    ``non_negative=True`` uses MinMaxScaler to preserve the non-negativity
+    required by NMF.
+    """
     numeric = X.select_dtypes(include=["number", "bool"]).columns.tolist()
+    scaler: Any = MinMaxScaler(clip=True) if non_negative else StandardScaler()
     return ColumnTransformer(
-        [("num", Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", StandardScaler())]), numeric)],
+        [("num", Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", scaler)]), numeric)],
         remainder="drop",
     )
 
@@ -196,14 +264,25 @@ def _logreg() -> LogisticRegression:
     return LogisticRegression(max_iter=3000, class_weight="balanced", random_state=RANDOM_STATE)
 
 
-def _embedding_2d(reducer: Any, X_train_t: np.ndarray, X_test_t: np.ndarray, name: str) -> np.ndarray:
+def _embedding_2d(
+    reducer: Any,
+    X_train_t: np.ndarray,
+    X_test_t: np.ndarray,
+    name: str,
+    y_train: np.ndarray | None = None,
+) -> np.ndarray:
     """Fit a 2-D copy of a reducer for visualization only."""
     if name == "t-SNE":
         return TSNE(n_components=2, perplexity=30, max_iter=1000, learning_rate="auto", init="pca", random_state=RANDOM_STATE).fit_transform(X_train_t)
-    if name == "UMAP":
+    if name == "NMF":
+        return NMF(n_components=2, init="nndsvda", max_iter=500, random_state=RANDOM_STATE).fit_transform(X_train_t)
+    if name == "PLS Regression":
         reducer2 = clone(reducer)
         reducer2.set_params(n_components=2)
-        return reducer2.fit_transform(X_train_t)
+        if y_train is None:
+            raise ValueError("PLS embeddings require y_train")
+        reducer2.fit(X_train_t, y_train)
+        return reducer2.transform(X_train_t)
     reducer2 = clone(reducer)
     reducer2.set_params(n_components=2)
     return reducer2.fit_transform(X_train_t)
@@ -223,21 +302,36 @@ def train_and_benchmark(
     tsne_embedding: np.ndarray | None = None
     umap_embedding: np.ndarray | None = None
 
-    # ---- PCA ---------------------------------------------------------------
-    for name, reducer, status in [
-        ("PCA", PCA(n_components=10, random_state=RANDOM_STATE), "[Production Workhorse]"),
-        ("Incremental PCA", IncrementalPCA(n_components=10, batch_size=64), "[Production Workhorse]"),
-        ("Kernel PCA", KernelPCA(n_components=10, kernel="rbf", gamma=0.02, random_state=RANDOM_STATE), "[Specialized]"),
-        ("Truncated SVD", TruncatedSVD(n_components=10, random_state=RANDOM_STATE), "[Production Workhorse]"),
-        ("FastICA", FastICA(n_components=10, whiten="unit-variance", max_iter=500, random_state=RANDOM_STATE), "[Specialized]"),
-        ("Factor Analysis", FactorAnalysis(n_components=10, random_state=RANDOM_STATE), "[Specialized]"),
-    ]:
+    nonneg_prep = build_preprocessor(X_train, non_negative=True)
+    X_tr_nn = nonneg_prep.fit_transform(X_train)
+    X_te_nn = nonneg_prep.transform(X_test)
+
+    # ---- Linear, latent-factor, matrix-factorisation, supervised and manifold --
+    reducer_specs = [
+        ("PCA", PCA(n_components=10, random_state=RANDOM_STATE), "[Production Workhorse]", False, False),
+        ("Incremental PCA", IncrementalPCA(n_components=10, batch_size=64), "[Production Workhorse]", False, False),
+        ("Kernel PCA", KernelPCA(n_components=10, kernel="rbf", gamma=0.02, random_state=RANDOM_STATE), "[Specialized]", False, False),
+        ("Truncated SVD", TruncatedSVD(n_components=10, random_state=RANDOM_STATE), "[Production Workhorse]", False, False),
+        ("FastICA", FastICA(n_components=10, whiten="unit-variance", max_iter=500, random_state=RANDOM_STATE), "[Specialized]", False, False),
+        ("Factor Analysis", FactorAnalysis(n_components=10, random_state=RANDOM_STATE), "[Specialized]", False, False),
+        ("NMF", NMF(n_components=10, init="nndsvda", max_iter=1000, random_state=RANDOM_STATE), "[Specialized]", False, True),
+        ("PLS Regression", PLSRegressionTransformer(n_components=10, scale=False), "[Specialized]", True, False),
+        ("Isomap", Isomap(n_components=10, n_neighbors=15), "[Specialized]", False, False),
+        ("Locally Linear Embedding (LLE)", LocallyLinearEmbedding(n_components=10, n_neighbors=15, method="standard", random_state=RANDOM_STATE), "[Specialized]", False, False),
+        ("Gaussian Random Projection", GaussianRandomProjection(n_components=10, random_state=RANDOM_STATE), "[Specialized]", False, False),
+    ]
+    for name, reducer, status, supervised, non_negative in reducer_specs:
+        fit_X = X_tr_nn if non_negative else X_tr
+        eval_X = X_te_nn if non_negative else X_te
         t0 = time.perf_counter()
-        reducer.fit(X_tr)
+        if supervised:
+            reducer.fit(fit_X, y_train)
+        else:
+            reducer.fit(fit_X)
         fit_time = time.perf_counter() - t0
         t0 = time.perf_counter()
-        Z_tr = reducer.transform(X_tr)
-        Z_te = reducer.transform(X_te)
+        Z_tr = reducer.transform(fit_X)
+        Z_te = reducer.transform(eval_X)
         transform_time = time.perf_counter() - t0
         clf = _logreg()
         clf.fit(Z_tr, y_train)
@@ -248,10 +342,10 @@ def train_and_benchmark(
         recon = np.nan
         if hasattr(reducer, "inverse_transform"):
             try:
-                recon = float(mean_squared_error(X_te, reducer.inverse_transform(Z_te)))
+                recon = float(mean_squared_error(eval_X, reducer.inverse_transform(Z_te)))
             except Exception:
                 recon = np.nan
-        trust = float(trustworthiness(X_tr, Z_tr, n_neighbors=10)) if name != "Truncated SVD" else float(trustworthiness(X_tr, Z_tr, n_neighbors=10))
+        trust = float(trustworthiness(fit_X, Z_tr, n_neighbors=10))
         rows.append(
             {
                 "algorithm": name,
@@ -269,12 +363,46 @@ def train_and_benchmark(
             }
         )
         models[f"{name} + Logistic Regression"] = Pipeline(
-            [("prep", build_preprocessor(X_train)), ("reduce", reducer), ("model", _logreg())]
+            [
+                ("prep", build_preprocessor(X_train, non_negative=non_negative)),
+                ("reduce", clone(reducer)),
+                ("model", _logreg()),
+            ]
         ).fit(X_train, y_train)
         try:
-            embeddings_2d[name] = _embedding_2d(reducer, X_tr, X_te, name)
+            embeddings_2d[name] = _embedding_2d(
+                reducer, fit_X, eval_X, name, np.asarray(y_train) if supervised else None
+            )
         except Exception:
             pass
+
+    # ---- Classical MDS (transductive) -------------------------------------
+    t0 = time.perf_counter()
+    mds = MDS(n_components=10, metric="euclidean", n_init=1, max_iter=300, random_state=RANDOM_STATE)
+    mds_embedding = mds.fit_transform(X_tr)
+    fit_time = time.perf_counter() - t0
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+    prob_cv = cross_val_predict(_logreg(), mds_embedding, y_train, cv=cv, method="predict_proba")[:, 1]
+    pred_cv = (prob_cv >= 0.5).astype(int)
+    metrics = classification_metrics(y_train, pred_cv, prob_cv)
+    rows.append(
+        {
+            "algorithm": "Classical MDS",
+            "task": "manifold_learning",
+            "dataset": "Breast Cancer Wisconsin (30 features)",
+            "production_status": "[Specialized]",
+            "n_components": 10,
+            "downstream_model": "LogisticRegression (5-fold CV on train embedding)",
+            **metrics,
+            "trustworthiness": float(trustworthiness(X_tr, mds_embedding, n_neighbors=10)),
+            "explained_variance": np.nan,
+            "reconstruction_mse": np.nan,
+            "fit_time_s": fit_time,
+            "transform_time_s": np.nan,
+        }
+    )
+    mds_2d = MDS(n_components=2, metric="euclidean", n_init=1, max_iter=300, random_state=RANDOM_STATE)
+    embeddings_2d["Classical MDS"] = mds_2d.fit_transform(X_tr)
 
     # ---- t-SNE (transductive) ---------------------------------------------
     t0 = time.perf_counter()
@@ -468,10 +596,14 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         "tradeoffs": TRADEOFFS,
         "benchmark": to_jsonable(benchmark.to_dict(orient="records")),
         "top_mutual_information": to_jsonable(results["mi_scores"].head(15).to_dict(orient="records")),
-        "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "mutual_info_scores.csv", "plots/roc_pr.png", "plots/mutual_info.png", "plots/pca_projection.png", "plots/fastica_projection.png", "plots/factor_analysis_projection.png", "plots/t-sne_projection.png", "plots/umap_projection.png"],
+        "artifacts": sorted(
+            ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "mutual_info_scores.csv"]
+            + [f"plots/{path.name}" for path in plots_dir.glob("*.png")]
+        ),
         "notes": (
             "The live model is PCA(10) + Logistic Regression. "
-            "t-SNE is transductive: it has no transform for unseen data, so its downstream score is 5-fold CV on the training embedding and it is unsuitable as a production feature transform. "
+            "t-SNE and Classical MDS are transductive: they have no transform for unseen data, so their downstream scores are 5-fold CV on the training embedding and they are unsuitable as production feature transforms. "
+            "Gaussian Random Projection is a fast data-independent distance-preserving linear map. "
             "Trustworthiness uses 10 neighbours and measures how well local neighbourhoods survive the projection."
         ),
     }

@@ -1,9 +1,10 @@
 """Module 04 — Decision Trees and Bagging Ensembles.
 
-Compares CART decision trees (Gini and Entropy splitting) with Random Forests
-and Extremely Randomized Trees on the imbalanced synthetic credit-default
-dataset.  Tree-specific preprocessing is limited to median/mode imputation and
-one-hot encoding — no scaling is required — and is fitted inside each Pipeline.
+Compares a CART decision tree (Gini splitting), Bagging, Pasting, Random
+Patches, Random Subspaces, Random Forests and Extremely Randomized Trees on
+the imbalanced synthetic credit-default dataset.  Tree-specific preprocessing
+is limited to median/mode imputation and one-hot encoding — no scaling is
+required — and is fitted inside each Pipeline.
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
+from sklearn.ensemble import BaggingClassifier, ExtraTreesClassifier, RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
@@ -43,7 +44,8 @@ MODULE_NAME = "04_trees_and_bagging"
 TITLE = "Decision Trees & Bagging Ensembles"
 DESCRIPTION = (
     "Axis-aligned recursive partitioning and variance-reducing bootstrap "
-    "aggregation: single CART trees versus Random Forests and Extra Trees."
+    "aggregation: single CART trees, bagging/pasting and their random-patch/subspace "
+    "variants versus Random Forests and Extra Trees."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -60,14 +62,44 @@ TRADEOFFS = [
         "key_hyperparameters": "max_depth, min_samples_leaf, ccp_alpha, class_weight",
     },
     {
-        "algorithm": "Decision Tree (CART, Entropy)",
-        "production_status": "[Foundational]",
-        "training_speed": "Slightly slower than Gini (logarithms)",
-        "inference_latency": "Microseconds",
-        "scalability": "Good",
+        "algorithm": "Bagging Classifier",
+        "production_status": "[Production Workhorse]",
+        "training_speed": "Fast; parallelisable across bootstrap trees",
+        "inference_latency": "Low–moderate; averages n_estimators trees",
+        "scalability": "High; embarrassing parallelism with out-of-bag evaluation",
         "missing_values": "No — impute first",
-        "interpretability": "Very high",
-        "key_hyperparameters": "criterion, max_depth, min_samples_leaf, ccp_alpha",
+        "interpretability": "Moderate (ensemble of base trees; OOB and feature importance)",
+        "key_hyperparameters": "estimator, n_estimators, max_samples, max_features, bootstrap, oob_score",
+    },
+    {
+        "algorithm": "Pasting Classifier",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast; parallelisable across base learners",
+        "inference_latency": "Low–moderate; averages n_estimators trees",
+        "scalability": "High; no duplicate rows per learner (no OOB estimate)",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate",
+        "key_hyperparameters": "estimator, n_estimators, max_samples, max_features, bootstrap=False",
+    },
+    {
+        "algorithm": "Random Patches (Bagging)",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast; smaller samples and feature subsets per learner",
+        "inference_latency": "Low–moderate; averages n_estimators trees",
+        "scalability": "High; extra decorrelation helps wide/noisy tabular data",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate",
+        "key_hyperparameters": "max_samples, max_features, bootstrap, bootstrap_features, n_estimators",
+    },
+    {
+        "algorithm": "Random Subspaces (Bagging)",
+        "production_status": "[Specialized]",
+        "training_speed": "Fast; each learner uses a random feature subset",
+        "inference_latency": "Low–moderate; averages n_estimators trees",
+        "scalability": "High; useful when features are many and correlated",
+        "missing_values": "No — impute first",
+        "interpretability": "Moderate",
+        "key_hyperparameters": "max_features, bootstrap_features, bootstrap=False, n_estimators",
     },
     {
         "algorithm": "Random Forest",
@@ -147,26 +179,79 @@ def preprocess(
 def train_and_benchmark(
     data: tuple[pd.DataFrame, pd.Series] | None = None,
 ) -> dict[str, Any]:
-    """Train and evaluate CART, Random Forest and Extra Trees."""
+    """Train and evaluate CART, bagging/pasting variants and forests."""
     X, y = data or load_data()
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, stratify=y, random_state=RANDOM_STATE
     )
 
+    base_tree = DecisionTreeClassifier(
+        criterion="gini", max_depth=8, min_samples_leaf=10, class_weight="balanced", random_state=RANDOM_STATE
+    )
     specs: list[tuple[str, Any, str]] = [
         (
-            "Decision Tree (Gini)",
+            "Decision Tree (CART, Gini)",
             DecisionTreeClassifier(
                 criterion="gini", max_depth=6, min_samples_leaf=25, class_weight="balanced", random_state=RANDOM_STATE
             ),
             "[Foundational]",
         ),
         (
-            "Decision Tree (Entropy)",
-            DecisionTreeClassifier(
-                criterion="entropy", max_depth=6, min_samples_leaf=25, class_weight="balanced", random_state=RANDOM_STATE
+            "Bagging Classifier",
+            BaggingClassifier(
+                estimator=base_tree,
+                n_estimators=150,
+                max_samples=1.0,
+                max_features=1.0,
+                bootstrap=True,
+                bootstrap_features=False,
+                oob_score=True,
+                n_jobs=-1,
+                random_state=RANDOM_STATE,
             ),
-            "[Foundational]",
+            "[Production Workhorse]",
+        ),
+        (
+            "Pasting Classifier",
+            BaggingClassifier(
+                estimator=base_tree,
+                n_estimators=150,
+                max_samples=0.8,
+                max_features=1.0,
+                bootstrap=False,
+                bootstrap_features=False,
+                n_jobs=-1,
+                random_state=RANDOM_STATE,
+            ),
+            "[Specialized]",
+        ),
+        (
+            "Random Patches (Bagging)",
+            BaggingClassifier(
+                estimator=base_tree,
+                n_estimators=150,
+                max_samples=0.6,
+                max_features=0.6,
+                bootstrap=True,
+                bootstrap_features=True,
+                n_jobs=-1,
+                random_state=RANDOM_STATE,
+            ),
+            "[Specialized]",
+        ),
+        (
+            "Random Subspaces (Bagging)",
+            BaggingClassifier(
+                estimator=base_tree,
+                n_estimators=150,
+                max_samples=1.0,
+                max_features=0.6,
+                bootstrap=False,
+                bootstrap_features=False,
+                n_jobs=-1,
+                random_state=RANDOM_STATE,
+            ),
+            "[Specialized]",
         ),
         (
             "Random Forest",
@@ -305,7 +390,11 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         "benchmark": to_jsonable(benchmark.to_dict(orient="records")),
         "top_features": to_jsonable(results["feature_importance"].head(15).to_dict(orient="records")),
         "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "feature_importance.csv", "plots/roc_pr.png", "plots/calibration.png", "plots/confusion_random_forest.png", "plots/feature_importance.png"],
-        "notes": "Class weights are balanced to counter the ~8% default rate. Impurity importance is biased toward high-cardinality features; use permutation or SHAP importance for production decisions.",
+        "notes": (
+            "Class weights are balanced to counter the ~8% default rate. "
+            "Bagging resamples rows with replacement; Pasting samples without replacement; Random Patches bootstraps both rows and features; Random Subspaces keeps all rows and draws feature subsets without replacement. "
+            "Impurity importance is biased toward high-cardinality features; use permutation or SHAP importance for production decisions."
+        ),
     }
     (out / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     return out

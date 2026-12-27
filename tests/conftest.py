@@ -22,6 +22,7 @@ MODULES = [
     "08_anomaly_and_association",
     "09_time_series_forecasting",
     "10_calibration_and_meta_ensembles",
+    "11_deep_learning_and_rl",
 ]
 
 

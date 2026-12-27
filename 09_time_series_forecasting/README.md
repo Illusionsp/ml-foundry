@@ -1,8 +1,8 @@
 # 09 · Time-Series Forecasting
 
-> **Production status tags:** `[Production Workhorse]` SARIMAX, Holt-Winters, Prophet, Lag-Feature LightGBM · `[Foundational]` ARIMA, Theta Method
+> **Production status tags:** `[Production Workhorse]` SARIMAX, Holt-Winters, Prophet, Lag-Feature LightGBM · `[Specialized]` Croston Method · `[Foundational]` ARIMA, Theta Method
 
-Forecasting is regression where **time order is sacred**: observations are dependent, and using future information (shuffled CV, global scaling with future data, target leakage in lags) produces impressive offline scores and failed deployments. This module compares classical statistical forecasters — ARIMA, SARIMAX, Holt-Winters exponential smoothing and the Theta method — with **Prophet** and a **recursive lag-feature LightGBM** model on the same chronological 90-day hold-out of a synthetic daily-demand series.
+Forecasting is regression where **time order is sacred**: observations are dependent, and using future information (shuffled CV, global scaling with future data, target leakage in lags) produces impressive offline scores and failed deployments. This module compares classical statistical forecasters — ARIMA, SARIMAX, Holt-Winters exponential smoothing, the Theta method and Croston's intermittent-demand method — with **Prophet** and a **recursive lag-feature LightGBM** model on the same chronological 90-day hold-out of a synthetic daily-demand series.
 
 ---
 
@@ -65,6 +65,17 @@ $$
 $$
 
 for multiplicative seasonality (additive seasonality adds $S_{T+h}$ instead). `statsmodels`' `ThetaModel(period=7, deseasonalize=True)` estimates the level, drift and seasonal component in closed form / via SES, so fitting is very fast and interpretable. Its weakness is the same as other univariate statistical models: it cannot use `promo` or `temperature` exogenous regressors unless they are modelled separately.
+
+### 1.4b Croston's Method (intermittent demand)
+
+For intermittent spare-parts demand, most periods are zero, so squared-error forecasters collapse toward the mean. Croston separates **demand size** from **inter-demand interval**: let $z_t$ be the non-zero demand at an event and $p_t$ the number of periods since the previous event. At each demand event update
+
+$$
+z_t = \alpha y_t + (1-\alpha) z_{t-1}, \qquad
+p_t = \alpha \, \Delta_t + (1-\alpha) p_{t-1},
+$$
+
+and forecast a constant rate $\hat{y}_{T+h} = z_T / p_T$; zero-demand periods do not update the levels. The benchmark uses $\alpha = 0.1$ and evaluates Croston on a separate 730-day synthetic intermittent series (last 90 days held out), while the dense daily-demand benchmark compares the other six models.
 
 ### 1.5 Prophet
 
@@ -137,6 +148,7 @@ RMSE is the primary metric (penalizes large misses more than MAE); MAPE is inclu
 |---|---|---|
 | ARIMA | `[Foundational]` | The statistical foundation of time-series modelling; transparent, fast, good for stationary or simple trending univariate series, but not seasonal or multivariate |
 | Theta Method | `[Foundational]` | Extremely fast, strong accuracy-per-compute baseline (M3 winner); simple seasonal + drift model but univariate and no exogenous regressors |
+| Croston Method | `[Specialized]` | Sparse/zero-inflated demand where ordinary smoothing biases forecasts; simple two-level SES baseline, but constant forecast and no seasonality/exogenous drivers |
 | SARIMAX | `[Production Workhorse]` | Handles trend, weekly/annual seasonality and exogenous drivers in one interpretable state-space model; still univariate target |
 | Holt-Winters | `[Production Workhorse]` | Extremely fast and reliable for many seasonal series; ideal for large SKU hierarchies and simple operational forecasting |
 | Prophet | `[Production Workhorse]` | Business-friendly decomposition with changepoints, holidays, multiple seasonalities and regressors; robust to missing data and outliers |
@@ -150,6 +162,7 @@ RMSE is the primary metric (penalizes large misses more than MAE); MAPE is inclu
 |---|---|---|---|---|---|---|---|
 | ARIMA | [Foundational] | Fast for short series / low orders | Very low (closed-form recursion) | Univariate; $O(n)$ fit per candidate order | No — interpolate / model missing states | High (AR/MA terms, AIC, residual diagnostics) | `p`, `d`, `q`, `trend`, `seasonal_order` |
 | Theta Method | [Foundational] | Very fast (closed-form/SES decomposition) | Very low | Univariate; excellent accuracy per compute across many series | No — interpolate / model missing states | High (theta line, seasonal decomposition, drift) | `period`, `deseasonalize`, `difference`, `method` |
+| Croston Method | [Specialized] | Extremely fast (two SES updates per demand event) | Constant; one ratio per horizon step | Excellent for many intermittent SKUs | No — zeros are meaningful, not missing | High (demand size + interval levels) | `alpha`, initialization, SBA variant |
 | SARIMAX | [Production Workhorse] | Moderate; state-space MLE with seasonal terms | Low–moderate (filtering + exogenous regression) | Univariate target; multiple exogenous regressors | Partial (state-space handles some missing observations) | High (coefficients, seasonal structure) | `order`, `seasonal_order`, `exog`, `trend` |
 | Holt-Winters | [Production Workhorse] | Very fast | Very low (recursive smoothing) | Univariate; excellent for many series in parallel | No — interpolate first | Very high (level/trend/seasonal components) | `trend`, `damped_trend`, `seasonal`, `seasonal_periods` |
 | Prophet | [Production Workhorse] | Moderate; MAP/Stan optimisation per series | Low–moderate | Good for business series with holidays/multiple seasonalities | Partial (handles gaps in dates) | High (trend, seasonality, changepoints, regressors) | yearly/weekly seasonality, `changepoint_prior_scale`, holidays, `add_regressor` |
@@ -169,8 +182,11 @@ RMSE is the primary metric (penalizes large misses more than MAE); MAPE is inclu
 | SARIMAX | `order=(1,1,1)`, `seasonal_order=(1,0,1,7)`, `trend="c"`, exog = promo, temperature, `maxiter=80` |
 | Holt-Winters | additive damped trend, additive weekly seasonality (`seasonal_periods=7`), estimated initialization, optimized |
 | Theta Method | `period=7`, `deseasonalize=True`, automatic additive/multiplicative seasonal decomposition |
+| Croston Method | `alpha=0.1`, SES on non-zero demand sizes and inter-demand intervals, evaluated on the separate intermittent-demand series |
 | Prophet | weekly + yearly seasonality, `daily_seasonality=False`, regressors `promo` and `temperature`, `interval_width=0.8` |
 | LightGBM Forecaster | lags 1/7/14/28, rolling mean/std 7/14/28, calendar features, promo, temperature; `n_estimators=400`, `learning_rate=0.05`, `num_leaves=31`, `min_child_samples=10`, `subsample=0.8` (`freq=1`), `colsample_bytree=0.8`; recursive 90-day forecast |
+
+- **Intermittent demand:** a second synthetic series with ~12–22% non-zero order days and occasional bulk orders is used only for the Croston row; it is not mixed into the dense daily-demand forecast plot or metrics.
 
 **Expected outcome:** Prophet leads clearly because it captures weekly/yearly seasonality *and* the promo/temperature regressors; Theta and ARIMA/SARIMAX/Holt-Winters improve on a naive drift by modelling weekly seasonality/deseasonalisation, but without exogenous drivers they miss promotion spikes. Recursive LightGBM can learn promo/temperature interactions but its multi-step rollout accumulates error; exact ranks depend on the generated noise, so check the printed table and use repeated rolling-origin backtests before deployment.
 
@@ -201,6 +217,7 @@ Live prediction forecasts the next 1–30 days with the recursive LightGBM bundl
 - **Baseline first:** always compare against a naive seasonal baseline ($\hat{y}_{t+h} = y_{t+h-7}$) and a moving average. If a complex model cannot beat them, the extra machinery is not justified.
 - **Backtesting:** a single 90-day hold-out is a first check. Production models need **rolling-origin cross-validation** (multiple forecast origins across seasons) to estimate error by horizon, especially if the business decision depends on 30/60/90-day accuracy.
 - **Prophet setup:** Prophet depends on a Stan/cmdstanpy backend; the first fit may compile or download binaries and print setup logs. `prophet` 1.1.6+ uses a pure-Python optimization backend (no Stan compilation) for the default MAP fit. In sandboxed environments without network access this matters — the pipeline catches Prophet failures, prints a warning and still benchmarks the remaining models. Prophet warns that yearly seasonality is under-identified on a 640-day (< 2-year) training history; this informational warning is expected and its logger is set to ERROR after Prophet's import (which otherwise resets the level to INFO).
+- **Intermittent demand vs dense demand:** Croston is only meaningful on series with many zero periods; on the dense daily series it would shrink to a flat mean. Report it separately rather than ranking its RMSE directly against Prophet/SARIMAX on a different dataset.
 - **Theta vs Prophet:** reach for Theta when you need a fast, reproducible baseline across hundreds of series and exogenous drivers are unavailable or secondary; reach for Prophet/SARIMAX/LightGBM when promotions, holidays or nonlinear covariate effects matter.
 - **Recursive error accumulation:** LightGBM's 90-day recursive forecast can drift after ~4–6 weeks because every step feeds on the previous prediction. Consider direct multi-horizon models or including horizon as a feature for long horizons.
 - **Retraining cadence:** tree-based forecasters need periodic retraining and drift monitoring (PSI on features, residual mean/std tracking); exponential smoothing and SARIMAX adapt within their state filters but trend changepoints still need re-estimation.
@@ -210,4 +227,4 @@ Live prediction forecasts the next 1–30 days with the recursive LightGBM bundl
 
 ## 8. Notebook
 
-`notebook.ipynb` covers EDA of trend, weekly and yearly seasonality (including a seasonal decomposition and ACF/PACF), the chronological split, the six-model benchmark, the forecast plot across the 90-day window, residual analysis by horizon, and a comparison of seasonal vs non-seasonal baselines.
+`notebook.ipynb` covers EDA of trend, weekly and yearly seasonality (including a seasonal decomposition and ACF/PACF), the chronological split, the benchmark table including Croston on the intermittent series, the forecast plot across the 90-day window, residual analysis by horizon, and a comparison of seasonal vs non-seasonal baselines.

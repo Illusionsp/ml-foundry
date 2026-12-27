@@ -27,5 +27,6 @@ jobs:
           python -m pip install -r requirements.txt -r requirements-dev.txt
       - name: Compile Python sources
         run: python -m compileall -q utils app.py [0-9][0-9]_*/pipeline.py
+      # TensorFlow is optional: module 11's end-to-end training test skips when it is absent.
       - name: Run pytest
         run: pytest -q

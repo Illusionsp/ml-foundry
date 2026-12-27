@@ -11,7 +11,7 @@ from typing import Final
 
 import numpy as np
 import pandas as pd
-from sklearn.datasets import fetch_california_housing, load_breast_cancer
+from sklearn.datasets import fetch_california_housing, load_breast_cancer, load_digits, load_iris
 
 RANDOM_STATE: Final[int] = 42
 
@@ -225,6 +225,59 @@ def load_breast_cancer_data() -> tuple[pd.DataFrame, pd.Series]:
     return frame, target
 
 
+def load_iris_data() -> tuple[pd.DataFrame, pd.Series]:
+    """Load Fisher's Iris dataset (4 features, 3 classes) for softmax regression."""
+    bunch = load_iris(as_frame=True)
+    frame = bunch.data.copy()
+    target = bunch.target.copy().rename("species")
+    return frame, target
+
+
+def load_digits_data() -> tuple[pd.DataFrame, pd.Series]:
+    """Load the 8×8 handwritten-digits dataset (1,797 samples, 10 classes)."""
+    bunch = load_digits(as_frame=True)
+    frame = bunch.data.copy()
+    frame.columns = [f"pixel_{i}" for i in range(frame.shape[1])]
+    target = bunch.target.copy().rename("digit")
+    return frame, target
+
+
+def load_synthetic_sequence_data(
+    n_samples: int = 750,
+    sequence_length: int = 24,
+    random_state: int = RANDOM_STATE,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Generate 3-class noisy sinusoidal sequences for RNN/attention benchmarks.
+
+    Returns ``(X, y)`` where ``X`` has shape ``(n_samples, sequence_length, 1)``
+    and the three classes correspond to normalized frequencies 0.12, 0.24 and
+    0.36 cycles per step.
+    """
+    rng = np.random.default_rng(random_state)
+    y = rng.integers(0, 3, size=n_samples)
+    frequencies = np.array([0.12, 0.24, 0.36])[y]
+    phase = rng.uniform(0.0, 2.0 * np.pi, size=n_samples)
+    t = np.arange(sequence_length, dtype=float)[None, :]
+    signal = np.sin(2.0 * np.pi * frequencies[:, None] * t + phase[:, None])
+    harmonic = 0.3 * np.sin(4.0 * np.pi * frequencies[:, None] * t)
+    noise = rng.normal(0.0, 0.45, size=(n_samples, sequence_length))
+    X = (signal + harmonic + noise).astype("float32")[:, :, None]
+    return X, y.astype("int64")
+
+
+def load_synthetic_gan_2d(
+    n_samples: int = 2000,
+    n_modes: int = 8,
+    random_state: int = RANDOM_STATE,
+) -> np.ndarray:
+    """Generate a 2-D mixture-of-Gaussians ring for the GAN benchmark."""
+    rng = np.random.default_rng(random_state)
+    angles = np.linspace(0.0, 2.0 * np.pi, n_modes, endpoint=False)
+    centers = np.column_stack([np.cos(angles), np.sin(angles)]) * 2.0
+    modes = rng.integers(0, n_modes, size=n_samples)
+    return (centers[modes] + rng.normal(0.0, 0.12, size=(n_samples, 2))).astype("float32")
+
+
 # ---------------------------------------------------------------------------
 # Insurance claims (count / Tweedie GLM)
 # ---------------------------------------------------------------------------
@@ -325,6 +378,30 @@ def load_synthetic_time_series(
         }
     )
     return frame
+
+
+
+
+def load_synthetic_intermittent_demand(
+    n_periods: int = 730, random_state: int = RANDOM_STATE
+) -> pd.DataFrame:
+    """Generate intermittent spare-parts demand for Croston-style forecasting.
+
+    Daily demand is zero on most days, with sporadic positive orders whose
+    occurrence rate has mild yearly seasonality.  The last 90 days are used as
+    a chronological hold-out in module 09.
+    """
+    rng = np.random.default_rng(random_state)
+    dates = pd.date_range("2023-01-01", periods=n_periods, freq="D")
+    t = np.arange(n_periods, dtype=float)
+    season = 0.5 + 0.5 * np.sin(2.0 * np.pi * t / 365.25 - 0.7)
+    occurrence_prob = 0.12 + 0.10 * season
+    occurs = rng.random(n_periods) < occurrence_prob
+    order_size = rng.lognormal(mean=np.log(520.0), sigma=0.38, size=n_periods)
+    bulk_order = rng.random(n_periods) < 0.06
+    order_size = np.where(bulk_order, order_size * 1.8, order_size)
+    value = np.where(occurs, np.round(order_size, 2), 0.0)
+    return pd.DataFrame({"date": dates, "value": value})
 
 
 # ---------------------------------------------------------------------------
@@ -476,8 +553,13 @@ __all__ = [
     "load_synthetic_fraud",
     "load_california_housing",
     "load_breast_cancer_data",
+    "load_iris_data",
+    "load_digits_data",
+    "load_synthetic_sequence_data",
+    "load_synthetic_gan_2d",
     "load_synthetic_insurance_claims",
     "load_synthetic_time_series",
+    "load_synthetic_intermittent_demand",
     "load_market_basket",
     "load_synthetic_clustering",
     "load_synthetic_anomaly",
