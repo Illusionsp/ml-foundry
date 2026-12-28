@@ -1,5 +1,4 @@
 """Shared utilities for the ml-foundry repository."""
-from .clustering import FuzzyCMeans
 from .data_loader import (
     RANDOM_STATE,
     load_breast_cancer_data,
@@ -7,17 +6,13 @@ from .data_loader import (
     load_digits_data,
     load_iris_data,
     load_market_basket,
+    load_synthetic_anomaly,
+    load_synthetic_clustering,
+    load_synthetic_credit,
+    load_synthetic_fraud,
     load_synthetic_gan_2d,
     load_synthetic_sequence_data,
-    load_synthetic_anomaly,
-    load_synthetic_credit,
-    load_synthetic_clustering,
-    load_synthetic_fraud,
-    load_synthetic_insurance_claims,
-    load_synthetic_intermittent_demand,
-    load_synthetic_time_series,
 )
-from .estimators import BetaCalibratedClassifier, PLSRegressionTransformer, SMQuantileRegressor
 from .metrics import (
     classification_metrics,
     clustering_metrics,
@@ -32,15 +27,12 @@ from .plotting import (
     plot_cluster_embedding,
     plot_confusion_matrix,
     plot_feature_importance,
-    plot_forecast,
     plot_regression_diagnostics,
     plot_roc_pr_curves,
-    plot_shap_summary,
 )
 
 __all__ = [
     "RANDOM_STATE",
-    "FuzzyCMeans",
     "load_synthetic_credit",
     "load_synthetic_fraud",
     "load_california_housing",
@@ -49,12 +41,6 @@ __all__ = [
     "load_digits_data",
     "load_synthetic_sequence_data",
     "load_synthetic_gan_2d",
-    "load_synthetic_insurance_claims",
-    "load_synthetic_time_series",
-    "load_synthetic_intermittent_demand",
-    "BetaCalibratedClassifier",
-    "PLSRegressionTransformer",
-    "SMQuantileRegressor",
     "load_market_basket",
     "load_synthetic_clustering",
     "load_synthetic_anomaly",
@@ -65,12 +51,10 @@ __all__ = [
     "to_jsonable",
     "plot_roc_pr_curves",
     "plot_calibration_curves",
-    "plot_shap_summary",
     "plot_feature_importance",
     "plot_cluster_embedding",
     "plot_confusion_matrix",
     "plot_regression_diagnostics",
-    "plot_forecast",
     "plot_anomaly_scores",
     "plot_benchmark_bar",
 ]

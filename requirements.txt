@@ -8,18 +8,8 @@ matplotlib>=3.9
 seaborn>=0.13
 joblib>=1.4
 
-# Modern gradient boosting & explainability
+# Gradient boosting & association rules
 xgboost>=2.1
-lightgbm>=4.5
-catboost>=1.2
-shap>=0.46
-
-# Dimensionality reduction
-umap-learn>=0.5.6
-
-# Statistical / time-series / association-rule tooling
-statsmodels>=0.14
-prophet>=1.1.6
 mlxtend>=0.23
 
 # Dashboard & notebooks

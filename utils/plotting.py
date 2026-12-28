@@ -102,28 +102,6 @@ def plot_calibration_curves(
     return _save(fig, output_path)
 
 
-def plot_shap_summary(
-    shap_values: object,
-    features: pd.DataFrame | np.ndarray,
-    output_path: str | Path | None = None,
-    max_display: int = 15,
-    title: str = "SHAP summary plot",
-) -> plt.Figure:
-    """Render a SHAP beeswarm summary plot using shap's own plotting backend."""
-    import shap  # imported lazily so lightweight modules do not require it
-
-    fig = plt.figure(figsize=(11, 6.5))
-    shap.summary_plot(
-        shap_values,
-        features,
-        max_display=max_display,
-        show=False,
-        plot_size=None,
-    )
-    plt.title(title, fontsize=13, fontweight="bold")
-    return _save(fig, output_path)
-
-
 def plot_feature_importance(
     importance: pd.DataFrame,
     output_path: str | Path | None = None,
@@ -222,25 +200,6 @@ def plot_regression_diagnostics(
     return _save(fig, output_path)
 
 
-def plot_forecast(
-    dates: Sequence[object],
-    actual: np.ndarray | pd.Series,
-    forecasts: Mapping[str, np.ndarray | pd.Series],
-    output_path: str | Path | None = None,
-    title: str = "Forecast comparison",
-    ylabel: str = "Value",
-) -> plt.Figure:
-    """Plot actual hold-out values against one or more forecast series."""
-    x = pd.to_datetime(pd.Series(list(dates)))
-    fig, ax = plt.subplots(figsize=(12, 4.8))
-    ax.plot(x, np.asarray(actual), label="Actual", color="#0f172a", lw=2.0)
-    for idx, (name, pred) in enumerate(forecasts.items()):
-        ax.plot(x, np.asarray(pred), label=name, lw=1.5, color=PALETTE[idx % len(PALETTE)])
-    ax.set(xlabel="Date", ylabel=ylabel, title=title)
-    ax.legend(fontsize=8, ncol=2)
-    return _save(fig, output_path)
-
-
 def plot_anomaly_scores(
     scores: Mapping[str, np.ndarray | pd.Series],
     y_true: np.ndarray | pd.Series,
@@ -284,12 +243,10 @@ def plot_benchmark_bar(
 __all__ = [
     "plot_roc_pr_curves",
     "plot_calibration_curves",
-    "plot_shap_summary",
     "plot_feature_importance",
     "plot_cluster_embedding",
     "plot_confusion_matrix",
     "plot_regression_diagnostics",
-    "plot_forecast",
     "plot_anomaly_scores",
     "plot_benchmark_bar",
 ]

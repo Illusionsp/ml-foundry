@@ -1,11 +1,10 @@
 """Module 02 — Probabilistic and Margin-Based Classifiers.
 
-Side-by-side benchmark of Gaussian, Multinomial and Complement Naive Bayes
-against Linear, RBF, Polynomial Support Vector Machines and a Gaussian Process
-Classifier on the Wisconsin Diagnostic Breast Cancer dataset.  Each estimator gets its own preprocessing
-pipeline so likelihood assumptions (non-negative features for Multinomial NB)
-and margin geometry (standardised features for SVMs) are respected without
-leakage.
+Side-by-side benchmark of Linear Discriminant Analysis against Linear, RBF and
+Polynomial Support Vector Machines on the Wisconsin Diagnostic Breast Cancer
+dataset, plus LinearSVR and RBF SVR on California Housing.  Each estimator gets
+its own preprocessing pipeline fitted on the training split only so that
+standardisation is leak-free.
 """
 from __future__ import annotations
 
@@ -19,14 +18,11 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
-from sklearn.discriminant_analysis import LinearDiscriminantAnalysis, QuadraticDiscriminantAnalysis
-from sklearn.gaussian_process import GaussianProcessClassifier
-from sklearn.gaussian_process.kernels import RBF
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.impute import SimpleImputer
 from sklearn.model_selection import train_test_split
-from sklearn.naive_bayes import ComplementNB, GaussianNB, MultinomialNB
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC, SVR, LinearSVR
 
 if __package__ in (None, ""):
@@ -49,43 +45,13 @@ from utils import (
 MODULE_NAME = "02_probabilistic_and_margin"
 TITLE = "Probabilistic & Margin-Based Classifiers"
 DESCRIPTION = (
-    "Generative Bayes classifiers and discriminative maximum-margin machines: "
-    "fast probabilistic baselines, kernelised decision boundaries and SVM regression."
+    "Generative linear discriminant analysis and discriminative maximum-margin "
+    "machines: kernelised decision boundaries and SVM regression."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
 
 TRADEOFFS = [
-    {
-        "algorithm": "Gaussian Naive Bayes",
-        "production_status": "[Foundational]",
-        "training_speed": "Extremely fast (single pass)",
-        "inference_latency": "Microseconds",
-        "scalability": "Excellent; streaming-friendly",
-        "missing_values": "No — impute first",
-        "interpretability": "High (class-conditional means/variances)",
-        "key_hyperparameters": "var_smoothing",
-    },
-    {
-        "algorithm": "Multinomial Naive Bayes",
-        "production_status": "[Foundational]",
-        "training_speed": "Extremely fast",
-        "inference_latency": "Microseconds",
-        "scalability": "Excellent for sparse counts",
-        "missing_values": "No — impute first",
-        "interpretability": "High (feature log-probabilities)",
-        "key_hyperparameters": "alpha, fit_prior",
-    },
-    {
-        "algorithm": "Complement Naive Bayes",
-        "production_status": "[Specialized]",
-        "training_speed": "Extremely fast",
-        "inference_latency": "Microseconds",
-        "scalability": "Excellent for imbalanced text/count data",
-        "missing_values": "No — impute first",
-        "interpretability": "High",
-        "key_hyperparameters": "alpha, norm",
-    },
     {
         "algorithm": "Linear Discriminant Analysis",
         "production_status": "[Foundational]",
@@ -95,16 +61,6 @@ TRADEOFFS = [
         "missing_values": "No — impute first",
         "interpretability": "High (class means, shared covariance, linear projections)",
         "key_hyperparameters": "solver, shrinkage, priors",
-    },
-    {
-        "algorithm": "Quadratic Discriminant Analysis",
-        "production_status": "[Foundational]",
-        "training_speed": "Very fast (per-class covariance estimates)",
-        "inference_latency": "Low (quadratic discriminant)",
-        "scalability": "Moderate; needs enough samples per class to estimate full covariance",
-        "missing_values": "No — impute first",
-        "interpretability": "Moderate–high (class means and covariances)",
-        "key_hyperparameters": "reg_param, store_covariance",
     },
     {
         "algorithm": "Linear SVM",
@@ -123,7 +79,7 @@ TRADEOFFS = [
         "inference_latency": "Low–moderate (support-vector kernel sum)",
         "scalability": "Limited to ~10⁴–10⁵ rows; use Nyström/SGD for larger data",
         "missing_values": "No — impute first",
-        "interpretability": "Low–moderate (support vectors, PDP/SHAP)",
+        "interpretability": "Low–moderate (support vectors, PDP/permutation importance)",
         "key_hyperparameters": "C, gamma, kernel",
     },
     {
@@ -135,16 +91,6 @@ TRADEOFFS = [
         "missing_values": "No — impute first",
         "interpretability": "Low–moderate",
         "key_hyperparameters": "degree, C, gamma, coef0",
-    },
-    {
-        "algorithm": "Gaussian Process Classifier",
-        "production_status": "[Specialized]",
-        "training_speed": "Slow; kernel hyperparameter optimisation is O(n³)",
-        "inference_latency": "Moderate (kernel against all training points)",
-        "scalability": "Limited to small/medium n; sparse/variational GPs for larger data",
-        "missing_values": "No — impute first",
-        "interpretability": "Moderate (posterior uncertainty + learned kernel length-scales)",
-        "key_hyperparameters": "kernel, optimizer, max_iter_predict",
     },
     {
         "algorithm": "LinearSVR",
@@ -163,7 +109,7 @@ TRADEOFFS = [
         "inference_latency": "Moderate (support-vector kernel sum)",
         "scalability": "Limited to ~10⁴ rows; subsample or use Nyström for larger data",
         "missing_values": "No — impute first",
-        "interpretability": "Low–moderate (kernel support vectors; PDP/SHAP)",
+        "interpretability": "Low–moderate (kernel support vectors; PDP/permutation importance)",
         "key_hyperparameters": "kernel, C, epsilon, gamma",
     },
 ]
@@ -202,12 +148,7 @@ def _numeric_schema(X: pd.DataFrame) -> dict[str, Any]:
 def build_preprocessor(X: pd.DataFrame, scaler: str = "standard") -> ColumnTransformer:
     """ColumnTransformer with median imputation and the requested scaler."""
     numeric = X.select_dtypes(include=["number"]).columns.tolist()
-    if scaler == "minmax":
-        scale_step: Any = MinMaxScaler(clip=True)
-    elif scaler == "standard":
-        scale_step = StandardScaler()
-    else:
-        scale_step = "passthrough"
+    scale_step: Any = StandardScaler() if scaler == "standard" else "passthrough"
     return ColumnTransformer(
         [("num", Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", scale_step)]), numeric)],
         remainder="drop",
@@ -232,20 +173,10 @@ def train_and_benchmark(
     )
 
     specs: list[tuple[str, Any, str, str]] = [
-        ("Gaussian Naive Bayes", GaussianNB(), "standard", "[Foundational]"),
-        ("Multinomial Naive Bayes", MultinomialNB(alpha=1.0), "minmax", "[Foundational]"),
-        ("Complement Naive Bayes", ComplementNB(alpha=1.0), "minmax", "[Specialized]"),
         ("Linear Discriminant Analysis", LinearDiscriminantAnalysis(), "standard", "[Foundational]"),
-        ("Quadratic Discriminant Analysis", QuadraticDiscriminantAnalysis(reg_param=0.1), "standard", "[Foundational]"),
         ("Linear SVM", SVC(kernel="linear", C=1.0, probability=True, random_state=RANDOM_STATE), "standard", "[Specialized]"),
         ("RBF SVM", SVC(kernel="rbf", C=1.0, gamma="scale", probability=True, random_state=RANDOM_STATE), "standard", "[Production Workhorse]"),
         ("Polynomial SVM", SVC(kernel="poly", degree=3, C=1.0, gamma="scale", coef0=0.0, probability=True, random_state=RANDOM_STATE), "standard", "[Specialized]"),
-        (
-            "Gaussian Process Classifier",
-            GaussianProcessClassifier(kernel=1.0 * RBF(1.0), random_state=RANDOM_STATE),
-            "standard",
-            "[Specialized]",
-        ),
     ]
 
     rows: list[dict[str, Any]] = []
@@ -359,9 +290,9 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         )
         plot_calibration_curves(
             preds["y_true"],
-            {name: preds["probs"][name] for name in ["Gaussian Naive Bayes", "RBF SVM"]},
-            plots_dir / "calibration.png",
-            title="Naive Bayes vs RBF SVM — calibration",
+            {name: preds["probs"][name] for name in ["Linear Discriminant Analysis", "RBF SVM"]},
+            output_path=plots_dir / "calibration.png",
+            title="LDA vs RBF SVM — calibration",
         )
         plot_confusion_matrix(
             preds["y_true"], preds["preds"]["RBF SVM"], output_path=plots_dir / "confusion_rbf_svm.png", title="RBF SVM — confusion matrix"

@@ -1,9 +1,9 @@
 """Module 03 — Instance-Based and Neighbourhood Models.
 
-Benchmarks KNN classification and regression, Radius Neighbors and Kernel
-Density Estimation.  Distance-based methods are sensitive to feature scaling,
-so every estimator is wrapped in a Pipeline with median imputation, scaling and
-(where needed) one-hot encoding fitted on the training split only.
+Benchmarks KNN classification and regression.  Distance-based methods are
+sensitive to feature scaling, so every estimator is wrapped in a Pipeline with
+median imputation, scaling and one-hot encoding fitted on the training split
+only.
 """
 from __future__ import annotations
 
@@ -19,12 +19,7 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.model_selection import train_test_split
-from sklearn.neighbors import (
-    KernelDensity,
-    KNeighborsClassifier,
-    KNeighborsRegressor,
-    RadiusNeighborsClassifier,
-)
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -37,8 +32,6 @@ from utils import (
     format_benchmark_table,
     load_breast_cancer_data,
     load_california_housing,
-    load_synthetic_credit,
-    plot_cluster_embedding,
     plot_confusion_matrix,
     plot_regression_diagnostics,
     plot_roc_pr_curves,
@@ -50,7 +43,7 @@ MODULE_NAME = "03_instance_and_neighbor_models"
 TITLE = "Instance-Based & Neighbourhood Models"
 DESCRIPTION = (
     "Lazy learners that reason from local similarity: KNN classification and "
-    "regression, radius-based neighbours and non-parametric kernel density estimation."
+    "KNN regression."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -76,45 +69,7 @@ TRADEOFFS = [
         "interpretability": "Moderate",
         "key_hyperparameters": "n_neighbors, weights, metric, p",
     },
-    {
-        "algorithm": "Radius Neighbors",
-        "production_status": "[Specialized]",
-        "training_speed": "Instant",
-        "inference_latency": "Moderate–high",
-        "scalability": "Poor; radius sensitive to density and scaling",
-        "missing_values": "No — impute and scale first",
-        "interpretability": "Moderate; natural handling of sparse regions",
-        "key_hyperparameters": "radius, weights, outlier_label",
-    },
-    {
-        "algorithm": "Kernel Density Estimation",
-        "production_status": "[Specialized]",
-        "training_speed": "Fast to moderate (stores all points)",
-        "inference_latency": "High; O(n) per query",
-        "scalability": "Poor in high dimensions (curse of dimensionality)",
-        "missing_values": "No — impute first",
-        "interpretability": "Moderate–high (density surface, bandwidth)",
-        "key_hyperparameters": "bandwidth, kernel, metric",
-    },
 ]
-
-CREDIT_SCHEMA: dict[str, Any] = {
-    "fields": [
-        {"name": "age", "label": "Age", "type": "int", "default": 35, "min": 18, "max": 80, "step": 1},
-        {"name": "income", "label": "Annual income ($)", "type": "number", "default": 60000, "min": 15000, "max": 300000, "step": 1000},
-        {"name": "employment_years", "label": "Employment years", "type": "number", "default": 5.0, "min": 0.0, "max": 45.0, "step": 0.5},
-        {"name": "credit_score", "label": "Credit score", "type": "int", "default": 680, "min": 300, "max": 850, "step": 5},
-        {"name": "loan_amount", "label": "Loan amount ($)", "type": "number", "default": 18000, "min": 1000, "max": 80000, "step": 500},
-        {"name": "debt_to_income", "label": "Debt-to-income ratio", "type": "number", "default": 0.35, "min": 0.02, "max": 0.95, "step": 0.01},
-        {"name": "utilization", "label": "Credit utilization", "type": "number", "default": 0.45, "min": 0.0, "max": 0.99, "step": 0.01},
-        {"name": "num_open_accounts", "label": "Open accounts", "type": "int", "default": 5, "min": 1, "max": 20, "step": 1},
-        {"name": "delinquency_count", "label": "Delinquencies", "type": "int", "default": 0, "min": 0, "max": 8, "step": 1},
-        {"name": "late_payments_12m", "label": "Late payments (12m)", "type": "int", "default": 0, "min": 0, "max": 10, "step": 1},
-        {"name": "home_ownership", "label": "Home ownership", "type": "select", "options": ["RENT", "MORTGAGE", "OWN"], "default": "RENT"},
-        {"name": "purpose", "label": "Loan purpose", "type": "select", "options": ["debt_consolidation", "credit_card", "home_improvement", "small_business", "education"], "default": "debt_consolidation"},
-    ]
-}
-
 
 def _numeric_schema(X: pd.DataFrame) -> dict[str, Any]:
     fields = []
@@ -137,13 +92,11 @@ def _numeric_schema(X: pd.DataFrame) -> dict[str, Any]:
 
 
 def load_data() -> dict[str, Any]:
-    """Load cancer (classification), credit (density) and housing (regression)."""
+    """Load cancer (classification) and housing (regression)."""
     X_cancer, y_cancer = load_breast_cancer_data()
-    X_credit, y_credit = load_synthetic_credit()
     X_housing, y_housing = load_california_housing()
     return {
         "cancer": (X_cancer, y_cancer),
-        "credit": (X_credit, y_credit),
         "housing": (X_housing, y_housing),
     }
 
@@ -182,10 +135,6 @@ def preprocess(
     return pre, pre.fit_transform(X_train), pre.transform(X_test)
 
 
-def _kde_features(X: pd.DataFrame) -> list[str]:
-    return ["credit_score", "debt_to_income", "utilization"]
-
-
 def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
     """Benchmark all neighbourhood algorithms side-by-side."""
     data = data or load_data()
@@ -202,11 +151,6 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
             "KNN Classifier",
             KNeighborsClassifier(n_neighbors=15, weights="distance", metric="minkowski", p=2, n_jobs=-1),
             "[Foundational]",
-        ),
-        (
-            "Radius Neighbors",
-            RadiusNeighborsClassifier(radius=4.0, weights="distance", outlier_label="most_frequent", n_jobs=-1),
-            "[Specialized]",
         ),
     ]
     clf_probs: dict[str, np.ndarray] = {}
@@ -282,51 +226,6 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
         }
     )
 
-    # ---- Kernel Density Estimation ----------------------------------------
-    X_credit, y_credit = data["credit"]
-    X_credit_tr, X_credit_te, _, _ = train_test_split(
-        X_credit, y_credit, test_size=0.2, stratify=y_credit, random_state=RANDOM_STATE
-    )
-    kde_cols = _kde_features(X_credit)
-    X_kde_tr, X_kde_te = X_credit_tr[kde_cols].copy(), X_credit_te[kde_cols].copy()
-    scaler = ColumnTransformer(
-        [("num", Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", StandardScaler())]), kde_cols)]
-    )
-    X_kde_tr_t = scaler.fit_transform(X_kde_tr)
-    X_kde_te_t = scaler.transform(X_kde_te)
-    kde = KernelDensity(kernel="gaussian", bandwidth=0.55, metric="euclidean")
-    t0 = time.perf_counter()
-    kde.fit(X_kde_tr_t)
-    fit_time = time.perf_counter() - t0
-    t0 = time.perf_counter()
-    log_density = kde.score_samples(X_kde_te_t)
-    predict_time = time.perf_counter() - t0
-    models["KDE"] = {"preprocessor": scaler, "density": kde, "columns": kde_cols}
-    rows.append(
-        {
-            "algorithm": "Kernel Density Estimation",
-            "task": "density_estimation",
-            "dataset": "Synthetic Credit Default (3 numeric features)",
-            "production_status": "[Specialized]",
-            "accuracy": np.nan,
-            "precision": np.nan,
-            "recall": np.nan,
-            "f1": np.nan,
-            "specificity": np.nan,
-            "roc_auc": np.nan,
-            "pr_auc": np.nan,
-            "log_loss": np.nan,
-            "brier_score": np.nan,
-            "rmse": np.nan,
-            "mae": np.nan,
-            "mape": np.nan,
-            "r2": np.nan,
-            "mean_log_likelihood": float(np.mean(log_density)),
-            "fit_time_s": fit_time,
-            "predict_time_s": predict_time,
-        }
-    )
-
     benchmark = pd.DataFrame(rows)
     return {
         "benchmark": benchmark,
@@ -334,9 +233,7 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
         "predictions": {
             "classification": {"y_true": np.asarray(y_c_te), "probs": clf_probs, "preds": clf_preds},
             "housing": {"y_true": np.asarray(y_h_te), "y_pred": np.asarray(y_pred)},
-            "kde": {"log_density": log_density, "X_test_2d": X_kde_te_t[:, :2]},
         },
-        "kde_data": {"X_train_t": X_kde_tr_t, "X_test_t": X_kde_te_t},
         "input_schema": _numeric_schema(X_c),
     }
 
@@ -354,7 +251,6 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         {
             "y_true": results["predictions"]["classification"]["y_true"],
             "prob_knn": results["predictions"]["classification"]["probs"]["KNN Classifier"],
-            "prob_radius": results["predictions"]["classification"]["probs"]["Radius Neighbors"],
         }
     ).to_csv(out / "predictions.csv", index=False)
 
@@ -379,24 +275,6 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
             title="KNN Regressor — California Housing",
             target_label="MedHouseVal",
         )
-        # Density surface on a 2-D slice of the KDE feature space.
-        kde = results["models"]["KDE"]["density"]
-        train_t = results["kde_data"]["X_train_t"]
-        grid_x, grid_y = np.meshgrid(
-            np.linspace(train_t[:, 0].min(), train_t[:, 0].max(), 80),
-            np.linspace(train_t[:, 1].min(), train_t[:, 1].max(), 80),
-        )
-        grid = np.column_stack([grid_x.ravel(), grid_y.ravel(), np.zeros(grid_x.size)])
-        density = np.exp(kde.score_samples(grid)).reshape(grid_x.shape)
-        import matplotlib.pyplot as plt
-
-        fig, ax = plt.subplots(figsize=(8, 5.5))
-        ax.contourf(grid_x, grid_y, density, levels=20, cmap="viridis", alpha=0.85)
-        ax.scatter(train_t[::10, 0], train_t[::10, 1], s=6, c="white", alpha=0.45, edgecolors="none")
-        ax.set(xlabel="Standardised credit score", ylabel="Standardised debt-to-income", title="KDE density surface (utilization fixed at mean)")
-        fig.tight_layout()
-        fig.savefig(plots_dir / "kde_surface.png", dpi=150, bbox_inches="tight")
-        plt.close(fig)
     except Exception as exc:  # pragma: no cover
         print(f"[warn] diagnostic plotting skipped: {exc}")
 
@@ -408,12 +286,12 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         "primary_metric": "roc_auc",
         "higher_is_better": True,
         "default_model": "KNN Classifier",
-        "datasets": ["Breast Cancer Wisconsin", "California Housing", "Synthetic Credit Default (KDE)"],
+        "datasets": ["Breast Cancer Wisconsin", "California Housing"],
         "input_schema": results["input_schema"],
         "tradeoffs": TRADEOFFS,
         "benchmark": to_jsonable(benchmark.to_dict(orient="records")),
-        "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "plots/roc_pr.png", "plots/confusion_knn.png", "plots/knn_regression.png", "plots/kde_surface.png"],
-        "notes": "KNN and Radius Neighbors classify breast-cancer tumours (positive class = benign); KDE is unsupervised and scored with mean held-out log-likelihood on three standardised credit features.",
+        "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "plots/roc_pr.png", "plots/confusion_knn.png", "plots/knn_regression.png"],
+        "notes": "KNN Classifier predicts breast-cancer diagnosis (positive class = benign); KNN Regressor predicts median California house value on scaled features.",
     }
     (out / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     return out
@@ -425,16 +303,6 @@ def predict_live(models: dict[str, Any], inputs: dict[str, Any], model_name: str
     model = models.get(name)
     if model is None:
         raise KeyError(f"Unknown model '{name}'. Available: {sorted(models)}")
-    if name == "KDE":
-        row = pd.DataFrame([inputs])[model["columns"]]
-        log_density = float(model["density"].score_samples(model["preprocessor"].transform(row))[0])
-        return {
-            "task": "density_estimation",
-            "prediction": log_density,
-            "score": log_density,
-            "label": "Log density (higher = more typical)",
-            "details": {"model": name, "density": float(np.exp(log_density))},
-        }
     row = pd.DataFrame([inputs])
     if name == "KNN Regressor":
         pred = float(model.predict(row)[0])

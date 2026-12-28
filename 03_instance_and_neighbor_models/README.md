@@ -1,133 +1,67 @@
 # 03 · Instance-Based & Neighbourhood Models
 
-> **Production status tags:** `[Specialized]` Radius Neighbors, Kernel Density Estimation · `[Foundational]` KNN Classifier, KNN Regressor
+> **Book coverage:** this module keeps the strict book-core algorithms only. Production status tags: `[Foundational]` KNN Classifier, KNN Regressor.
 
-Instance-based ("lazy") learners defer all computation to query time. They store the training set and predict by comparing a new point to its neighbours. This module benchmarks four neighbourhood methods across three tasks: KNN classification and Radius Neighbors on Breast Cancer, KNN regression on California Housing, and Kernel Density Estimation (KDE) for density modelling on credit features.
+## Overview
 
----
+Lazy, distance-based learners that store the training set and reason from local similarity at prediction time: KNN classification on Breast Cancer Wisconsin and KNN regression on California Housing. This module intentionally stays focused on the two core KNN tasks from the book's instance-based learning section.
 
-## 1. Mathematical intuition & objective functions
+## Algorithms and objectives
 
-### 1.1 K-Nearest Neighbours (KNN)
+### KNN Classifier
 
-There is no parametric model or explicit training loss: the "training objective" is simply to retain the data. At inference, for a query $x$, let $\mathcal{N}_k(x)$ be its $k$ closest training points under a distance metric (Euclidean / Minkowski $p=2$ here).
+For a query $x$, find the $k$ nearest training points under Euclidean distance and aggregate their labels. With `weights='distance'`, neighbour $i$ contributes weight $1/d(x, x_i)$.
 
-**KNN Classifier** — distance-weighted posterior over classes:
+### KNN Regressor
 
-$$
-\hat{P}(y=c \mid x) = \frac{\sum_{i \in \mathcal{N}_k(x)} w_i\,\mathbf{1}[y_i = c]}{\sum_{i \in \mathcal{N}_k(x)} w_i},
-\qquad w_i = \frac{1}{d(x, x_i) + \varepsilon}
-$$
+Predicts the distance-weighted average of the targets of the $k$ nearest neighbours; it is non-parametric and adapts to local structure.
 
-(Uniform weights use $w_i=1$; the benchmark uses `weights="distance"`, $k=15$.) Prediction is $\hat{y} = \arg\max_c \hat{P}(y=c \mid x)$.
+## Experimental protocol
 
-**KNN Regressor** — local weighted average:
+- **Breast Cancer Wisconsin** (569 x 30) for KNN Classifier; **California Housing** (20,640 rows) for KNN Regressor.
+- Stratified 80/20 split (`RANDOM_STATE = 42`) for classification, deterministic split for regression.
+- Median imputation, `StandardScaler` on numeric features and one-hot encoding for categoricals are fit inside each Pipeline on training data only.
+- KNN uses `n_neighbors=15`, distance weights and Euclidean distance.
 
-$$
-\hat{y}(x) = \frac{\sum_{i \in \mathcal{N}_k(x)} w_i\, y_i}{\sum_{i \in \mathcal{N}_k(x)} w_i}
-$$
+## Benchmark snapshot
 
-The benchmark uses $k=25$, `weights="distance"`, on scaled California Housing features.
+Results from the reproducible pipeline run on this machine (`RANDOM_STATE = 42`); exact values depend on library versions and hardware.
 
-Key properties:
-- The effective model complexity is controlled by $k$: small $k$ = flexible/low bias/high variance; large $k$ = smooth/high bias/low variance.
-- **Curse of dimensionality:** in high dimensions, Euclidean distances concentrate, so the gap between nearest and farthest neighbours shrinks. Feature scaling is mandatory (all features standardised here).
-- Training cost is $O(np)$ memory; prediction cost is $O(np)$ brute force (KD-tree/Ball-tree acceleration only helps at low–moderate $p$).
+| algorithm | task | dataset | production_status | accuracy | f1 | roc_auc | rmse | r2 | fit_time_s | predict_time_s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| KNN Classifier | classification | Breast Cancer Wisconsin | [Foundational] | 0.9737 | 0.9796 | 0.9927 | — | — | 0.0145 | 0.0385 |
+| KNN Regressor | regression | California Housing | [Foundational] | — | — | — | 0.6475 | 0.6800 | 0.0480 | 0.1084 |
 
-### 1.2 Radius Neighbors
+## Production trade-offs
 
-Instead of fixing $k$, Radius Neighbors takes **all** training points within distance $r$ of the query:
+| algorithm | production_status | training_speed | inference_latency | scalability | missing_values | interpretability | key_hyperparameters |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| KNN Classifier | [Foundational] | Instant (stores training data) | Moderate–high; scales with n and d | Poor for large n unless approximate NN / KD-tree / ball-tree | No — impute and scale first | Moderate (nearest-neighbour explanations) | n_neighbors, weights, metric, p |
+| KNN Regressor | [Foundational] | Instant | Moderate–high | Poor for large n; use approximate NN or reduce dimensions | No — impute and scale first | Moderate | n_neighbors, weights, metric, p |
 
-$$
-\mathcal{B}_r(x) = \{i : d(x, x_i) \le r\}
-$$
+## Production notes and pitfalls
 
-and classifies by weighted majority vote in $\mathcal{B}_r(x)$. In the benchmark, `radius=4.0` on standardized 30-D features, `outlier_label="most_frequent"` handles sparse regions with no neighbours. This adapts naturally to varying local density and acts as a novelty rejection mechanism: points with an empty ball are flagged as outliers rather than forced into a class. The trade-off is that a single global radius works poorly when class densities differ wildly.
+- Feature scaling is mandatory because Euclidean distance is dominated by large-scale features.
+- KNN inference cost grows with the training-set size and distance concentration degrades accuracy in high dimensions; use spatial indexes or approximate nearest-neighbour libraries for production-scale serving.
+- The low fit time and higher prediction time illustrate the lazy-learning trade-off.
 
-### 1.3 Kernel Density Estimation (KDE)
-
-KDE is the non-parametric continuous analogue of a histogram. For a sample $x_1, \ldots, x_n \in \mathbb{R}^d$:
-
-$$
-\hat{f}_h(x) = \frac{1}{n h^d}\sum_{i=1}^{n} K\!\left(\frac{x - x_i}{h}\right),
-\qquad
-K_{\text{Gaussian}}(u) = (2\pi)^{-d/2}\exp\!\left(-\frac{1}{2}\lVert u\rVert^2\right)
-$$
-
-- The bandwidth $h$ is the smoothing parameter: small $h$ produces spiky densities (low bias, high variance), large $h$ over-smooths. In scikit-learn's `KernelDensity` the bandwidth scales the kernel directly (`bandwidth=0.55` here); the log-likelihood $\sum_i \log \hat{f}_h(x_i^{\text{test}})$ is the natural evaluation metric, and its maximizer is the cross-validated $h$.
-- KDE scales as $O(n^2)$ for fitting and $O(n \cdot n_{\text{queries}})$ for scoring with a Gaussian kernel, and is only practical directly in low dimensions ($d \lesssim 5$).
-- The benchmark fits KDE on three standardized credit features (`credit_score`, `debt_to_income`, `utilization`) after train/test split, and reports mean held-out log-likelihood. It can serve as a generative anomaly score: low density = unusual observation.
-
----
-
-## 2. Production status rationale
-
-| Algorithm | Status | Why |
-|---|---|---|
-| KNN Classifier | `[Foundational]` | Excellent small-data baseline and interpretable ("similar cases"), but slow at inference and weak in high dimensions |
-| KNN Regressor | `[Foundational]` | Same trade-offs; useful for local interpolation, imputation and spatial data |
-| Radius Neighbors | `[Specialized]` | Variable-density decisions and novelty rejection; global radius is hard to tune |
-| Kernel Density Estimation | `[Specialized]` | Flexible density estimation/anomaly scoring in low dimensions; does not scale to high $d$ or large $n$ |
-
----
-
-## 3. Trade-off comparison
-
-| Algorithm | Status | Training speed | Inference latency | Scalability | Missing values | Interpretability | Key hyperparameters |
-|---|---|---|---|---|---|---|---|
-| KNN Classifier | [Foundational] | Instant (store data) | High ($O(np)$; grows with $n$) | Poor beyond ~10⁵ rows / high $d$; approximate NN helps | No — impute first | High (neighbours are explanations) | `n_neighbors`, `weights`, `metric`, `p` |
-| KNN Regressor | [Foundational] | Instant | High | Poor at scale / high $d$ | No — impute first | High (local averages) | `n_neighbors`, `weights`, `metric` |
-| Radius Neighbors | [Specialized] | Instant | Moderate–high (range query) | Poor in high $d$; radius becomes meaningless | No — impute first | High (neighbourhood members) | `radius`, `weights`, `outlier_label` |
-| Kernel Density Estimation | [Specialized] | Fast–moderate ($O(n^2)$) | Moderate–high (sum over all points) | Low–medium; low dimensions only | No — impute first | Moderate–high (density surface; bandwidth controls smoothness) | `kernel`, `bandwidth`, `metric` |
-
----
-
-## 4. Benchmark design
-
-| Task | Dataset | Method | Primary metrics |
-|---|---|---|---|
-| Classification | Breast Cancer Wisconsin (569 × 30, 80/20 stratified) | KNN (`k=15`, distance weights), Radius Neighbors (`r=4.0`) | accuracy, F1, ROC-AUC, PR-AUC, log-loss, Brier |
-| Regression | California Housing (20,640 × 8, 80/20) | KNN Regressor (`k=25`, distance weights) | RMSE, MAE, MAPE, R² |
-| Density estimation | Synthetic Credit Default (3 numeric features) | Gaussian KDE (`bandwidth=0.55`) | mean test log-likelihood |
-
-Preprocessing: every estimator is a `Pipeline` with a `ColumnTransformer` performing median imputation, `StandardScaler` on numeric features and `OneHotEncoder(handle_unknown="ignore")` for categoricals (credit/housing), fitted on the training split only. The KDE model is stored together with its fitted scaler.
-
-**Label semantics:** Breast Cancer follows scikit-learn (`1 = benign`, `0 = malignant`); credit `1 = default`.
-
----
-
-## 5. Run it
+## Reproducing this module
 
 ```bash
-python 03_instance_and_neighbor_models/pipeline.py
+.venv/bin/python 03_instance_and_neighbor_models/pipeline.py
+jupyter nbconvert --to notebook --execute 03_instance_and_neighbor_models/notebook.ipynb --output /tmp/03_instance_and_neighbor_models.ipynb
 ```
 
-Artifacts:
+Artifacts under `artifacts/03_instance_and_neighbor_models/`:
 
-```text
-artifacts/03_instance_and_neighbor_models/
-├── benchmark.csv
-├── models.joblib            # KNN Classifier, Radius Neighbors, KNN Regressor, KDE bundle
-├── metadata.json
-├── predictions.csv
-└── plots/
-    ├── roc_pr.png
-    ├── knn_regression_diagnostics.png
-```
+- `benchmark.csv`
+- `models.joblib`
+- `metadata.json`
+- `predictions.csv`
+- `plots/roc_pr.png`, `plots/confusion_knn.png`, `plots/knn_regression.png`
 
-Live prediction supports KNN Classifier, Radius Neighbors (classification) and KDE (returns log-density and density for a 3-feature input).
+## Notebook walkthrough
 
----
+The notebook loads both datasets, reruns the benchmark, compares classification and regression metrics, and displays ROC/PR, confusion and regression diagnostics.
 
-## 6. What to look for
-
-- KNN reaches ~0.99 ROC-AUC on Breast Cancer; Radius Neighbors is somewhat lower because a fixed radius in 30-D standardized space is a blunt instrument. Try a range of radii and watch the empty-neighbourhood rate.
-- Because the target is benign/malignant, KNN predictions are smooth probability estimates based on the 15 closest historical tumours — useful for "case-based explanation" in clinical settings.
-- KNN regression on housing is competitive with linear models but inference cost grows linearly with the training set; approximate nearest-neighbour libraries (FAISS, HNSW) are the production remedy.
-- For KDE, compare test log-likelihood across bandwidths 0.2–1.5 to see the bias–variance trade-off directly.
-
----
-
-## 7. Notebook
-
-`notebook.ipynb` covers dataset shapes and class balance, why scaling dominates distance-based methods, the classification + regression + KDE benchmark table, ROC/PR curves, KNN regression residual diagnostics, and a bandwidth sensitivity experiment for KDE.
+Every artifact is regenerated by `pipeline.py`, and the Streamlit workbench (`streamlit run app.py`) can load the module, show trade-offs and benchmark tables, and score live inputs when a live schema exists.

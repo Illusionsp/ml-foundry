@@ -70,7 +70,7 @@ TRADEOFFS = [
         "inference_latency": "Microseconds–milliseconds depending on width/depth",
         "scalability": "High; mini-batch training and GPU acceleration",
         "missing_values": "No — impute and scale first",
-        "interpretability": "Low–moderate (weights/SHAP/Integrated Gradients)",
+        "interpretability": "Low–moderate (weights/saliency/Integrated Gradients)",
         "key_hyperparameters": "hidden units, activation, dropout, learning rate, batch size, epochs",
     },
     {

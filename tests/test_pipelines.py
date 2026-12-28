@@ -22,9 +22,9 @@ def _assert_artifact_bundle(out: pathlib.Path, module_name: str) -> dict:
     metadata = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
     models = joblib.load(out / "models.joblib")
     assert metadata["module"] == module_name
-    assert len(benchmark) >= 4
+    assert len(benchmark) >= 2
     assert metadata["benchmark"]
-    assert len(models) >= 4
+    assert len(models) >= 2
     return metadata
 
 
@@ -41,21 +41,15 @@ def test_linear_pipeline_end_to_end(tmp_path: pathlib.Path) -> None:
         "Ridge",
         "Lasso",
         "ElasticNet",
-        "Huber Regression",
         "SGD Regressor",
-        "Bayesian Ridge",
-        "ARD Regression",
-        "Quantile Regression",
         "Logistic Regression",
         "SGD Classifier",
         "Softmax Regression",
-        "Poisson GLM",
-        "Tweedie GLM",
     }
     assert set(benchmark["algorithm"]) == expected
-    assert "Huber Regression" in results["models"]
-    assert "Bayesian Ridge" in results["models"]
-    assert "Quantile Regression" in results["models"]
+    assert "Huber Regression" not in results["models"]
+    assert "Bayesian Ridge" not in results["models"]
+    assert "Quantile Regression" not in results["models"]
     assert "SGD Classifier" in results["models"]
     assert "SGD Regressor" in results["models"]
     assert "Softmax Regression" in results["models"]
@@ -76,14 +70,12 @@ def test_clustering_pipeline_end_to_end(tmp_path: pathlib.Path) -> None:
     metadata = _assert_artifact_bundle(out, "06_clustering_and_segmentation")
 
     benchmark = results["benchmark"]
-    assert {
-        "Spectral Clustering",
-        "OPTICS",
-        "Bayesian Gaussian Mixture",
-        "MeanShift",
-        "BIRCH",
-        "Affinity Propagation",
-    }.issubset(set(benchmark["algorithm"]))
+    assert set(benchmark["algorithm"]) == {
+        "K-Means",
+        "Gaussian Mixture",
+        "DBSCAN",
+        "Agglomerative (Hierarchical)",
+    }
     assert benchmark["silhouette"].notna().all()
     assert (out / "cluster_labels.csv").is_file()
 
@@ -95,79 +87,72 @@ def test_clustering_pipeline_end_to_end(tmp_path: pathlib.Path) -> None:
 
 
 def test_gradient_boosting_and_dimensionality_estimator_sets() -> None:
-    gb = load_pipeline("05_gradient_boosting_production")
+    gb = load_pipeline("05_gradient_boosting")
     names = [name for name, _, _ in gb._make_estimators(10.0)]
-    assert names[:3] == ["AdaBoost", "GradientBoosting", "HistGradientBoosting"]
-    assert {"XGBoost", "LightGBM", "CatBoost"}.issubset(names)
+    assert names == ["AdaBoost", "GradientBoosting", "XGBoost"]
 
     clustering = load_pipeline("06_clustering_and_segmentation")
     cluster_names = [name for name, _, _ in clustering._make_estimators()]
-    assert {
-        "Spectral Clustering",
-        "OPTICS",
-        "Fuzzy C-Means",
-        "Bayesian Gaussian Mixture",
-        "MeanShift",
-        "BIRCH",
-        "Affinity Propagation",
-    }.issubset(cluster_names)
+    assert cluster_names == [
+        "K-Means",
+        "Gaussian Mixture",
+        "DBSCAN",
+        "Agglomerative (Hierarchical)",
+    ]
 
 
 
-def test_new_algorithms_registered_in_tradeoffs() -> None:
+def test_kept_algorithms_registered_in_tradeoffs() -> None:
     expected = {
         "01_linear_and_glm_models": {
+            "OLS",
             "Polynomial Regression",
-            "Huber Regression",
+            "Ridge",
+            "Lasso",
+            "ElasticNet",
             "SGD Regressor",
+            "Logistic Regression",
             "SGD Classifier",
             "Softmax Regression",
-            "Bayesian Ridge",
-            "ARD Regression",
-            "Quantile Regression",
         },
         "02_probabilistic_and_margin": {
-            "Gaussian Process Classifier",
             "Linear Discriminant Analysis",
-            "Quadratic Discriminant Analysis",
+            "Linear SVM",
+            "RBF SVM",
+            "Polynomial SVM",
             "LinearSVR",
             "SVR (RBF)",
         },
+        "03_instance_and_neighbor_models": {"KNN Classifier", "KNN Regressor"},
         "04_trees_and_bagging": {
             "Decision Tree (CART, Gini)",
             "Bagging Classifier",
-            "Pasting Classifier",
-            "Random Patches (Bagging)",
-            "Random Subspaces (Bagging)",
             "Random Forest",
             "Extra Trees",
         },
-        "05_gradient_boosting_production": {"GradientBoosting"},
+        "05_gradient_boosting": {"AdaBoost", "GradientBoosting", "XGBoost"},
         "06_clustering_and_segmentation": {
-            "Spectral Clustering",
-            "OPTICS",
-            "Bayesian Gaussian Mixture",
-            "MeanShift",
-            "BIRCH",
-            "Affinity Propagation",
+            "K-Means",
+            "Gaussian Mixture Model",
+            "DBSCAN",
+            "Agglomerative (Hierarchical)",
         },
         "07_dimensionality_and_manifolds": {
-            "FastICA",
-            "Factor Analysis",
-            "NMF",
-            "PLS Regression",
+            "PCA",
+            "Kernel PCA",
             "Isomap",
             "Locally Linear Embedding (LLE)",
             "Classical MDS",
-            "Gaussian Random Projection",
+            "t-SNE",
         },
-        "09_time_series_forecasting": {"Theta Method", "Croston Method"},
-        "10_calibration_and_meta_ensembles": {
-            "Soft Voting",
-            "Hard Voting",
-            "Beta Calibration",
-            "CQR (Conformalized Quantile Regression)",
+        "08_anomaly_and_association": {
+            "Isolation Forest",
+            "Local Outlier Factor (novelty)",
+            "One-Class SVM",
+            "Elliptic Envelope",
+            "Apriori",
         },
+        "10_meta_ensembles": {"Stacking Classifier", "Soft Voting", "Hard Voting"},
         "11_deep_learning_and_rl": {
             "MLP Classifier",
             "MLP Regressor",
@@ -187,7 +172,7 @@ def test_new_algorithms_registered_in_tradeoffs() -> None:
     for module_name, names in expected.items():
         module = load_pipeline(module_name)
         tradeoff_names = {row["algorithm"] for row in module.TRADEOFFS}
-        assert names.issubset(tradeoff_names), f"{module_name}: missing {names - tradeoff_names}"
+        assert names == tradeoff_names, f"{module_name}: mismatch {names ^ tradeoff_names}"
 
     dt_tradeoffs = {
         row["algorithm"]

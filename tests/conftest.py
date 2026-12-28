@@ -16,12 +16,11 @@ MODULES = [
     "02_probabilistic_and_margin",
     "03_instance_and_neighbor_models",
     "04_trees_and_bagging",
-    "05_gradient_boosting_production",
+    "05_gradient_boosting",
     "06_clustering_and_segmentation",
     "07_dimensionality_and_manifolds",
     "08_anomaly_and_association",
-    "09_time_series_forecasting",
-    "10_calibration_and_meta_ensembles",
+    "10_meta_ensembles",
     "11_deep_learning_and_rl",
 ]
 

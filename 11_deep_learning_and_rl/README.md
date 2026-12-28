@@ -4,7 +4,7 @@
 
 This optional module covers the neural-network and reinforcement-learning algorithms associated with *Hands-On Machine Learning with Scikit-Learn, Keras, and TensorFlow*: dense MLPs for classification and regression, convolutional networks including a ResNet-style residual stack, recurrent and attention-based sequence models (SimpleRNN, LSTM, GRU, Transformer encoder), unsupervised generative representations (Autoencoder, VAE, GAN), and tabular / deep reinforcement learning (Q-Learning, DQN). It benchmarks **thirteen algorithms** across task-appropriate datasets using Keras 3 / TensorFlow 2.
 
-TensorFlow is **not required** for the other ten modules. Imports are lazy, so running `pytest`, importing the Streamlit app, or working with classical modules works without TensorFlow installed. Install the optional deep-learning dependencies before running this pipeline:
+TensorFlow is **not required** for the other nine modules. Imports are lazy, so running `pytest`, importing the Streamlit app, or working with classical modules works without TensorFlow installed. Install the optional deep-learning dependencies before running this pipeline:
 
 ```bash
 pip install -r requirements.txt -r requirements-dl.txt

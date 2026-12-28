@@ -1,9 +1,8 @@
 """Module 01 — Linear and Generalized Linear Models.
 
-Benchmarks OLS, Polynomial, Ridge, Lasso, ElasticNet, Huber, SGD, Bayesian
-Ridge, ARD and Quantile regression (California Housing), Logistic Regression and
-SGD classification (synthetic credit default), Softmax Regression (Iris), and
-Poisson/Tweedie GLMs (synthetic insurance claims).  All preprocessing lives
+Benchmarks OLS, Polynomial, Ridge, Lasso, ElasticNet and SGD regression
+(California Housing), Logistic Regression and SGD classification (synthetic
+credit default), and Softmax Regression (Iris).  All preprocessing lives
 inside sklearn Pipelines / ColumnTransformers so that imputers, scalers and
 encoders are fit on training folds only.
 """
@@ -22,18 +21,13 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import (
-    ARDRegression,
-    BayesianRidge,
     ElasticNet,
-    HuberRegressor,
     Lasso,
     LinearRegression,
     LogisticRegression,
-    PoissonRegressor,
     Ridge,
     SGDClassifier,
     SGDRegressor,
-    TweedieRegressor,
 )
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
@@ -49,11 +43,9 @@ from utils import (
     load_california_housing,
     load_iris_data,
     load_synthetic_credit,
-    load_synthetic_insurance_claims,
     plot_calibration_curves,
     plot_regression_diagnostics,
     plot_roc_pr_curves,
-    SMQuantileRegressor,
     regression_metrics,
     to_jsonable,
 )
@@ -64,8 +56,8 @@ MODULE_NAME = "01_linear_and_glm_models"
 TITLE = "Linear & Generalized Linear Models"
 DESCRIPTION = (
     "The transparent workhorses of applied statistics: ordinary, polynomial, "
-    "penalized and stochastic-gradient linear models, logistic/softmax classification, "
-    "and count/severity GLMs."
+    "penalized and stochastic-gradient linear models, plus logistic and "
+    "softmax classification."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -132,46 +124,6 @@ TRADEOFFS = [
         "key_hyperparameters": "alpha, l1_ratio",
     },
     {
-        "algorithm": "Huber Regression",
-        "production_status": "[Specialized]",
-        "training_speed": "Fast (iteratively reweighted least squares / L-BFGS)",
-        "inference_latency": "Microseconds",
-        "scalability": "High; robust when outliers or heavy tails contaminate targets",
-        "missing_values": "No — impute first",
-        "interpretability": "High (linear coefficients with outlier down-weighting)",
-        "key_hyperparameters": "epsilon, alpha, max_iter",
-    },
-    {
-        "algorithm": "Bayesian Ridge",
-        "production_status": "[Specialized]",
-        "training_speed": "Fast (evidence maximisation over precision hyperparameters)",
-        "inference_latency": "Microseconds, plus predictive variance",
-        "scalability": "High; scales like Ridge",
-        "missing_values": "No — impute first",
-        "interpretability": "High (posterior mean + uncertainty)",
-        "key_hyperparameters": "alpha_1, alpha_2, lambda_1, lambda_2, max_iter",
-    },
-    {
-        "algorithm": "ARD Regression",
-        "production_status": "[Specialized]",
-        "training_speed": "Moderate (iterative evidence maximisation per feature)",
-        "inference_latency": "Microseconds, sparse coefficient vector",
-        "scalability": "Good; one precision parameter per feature",
-        "missing_values": "No — impute first",
-        "interpretability": "High (automatic relevance / sparse linear model)",
-        "key_hyperparameters": "alpha_1, alpha_2, lambda_1, lambda_2, max_iter, threshold_lambda",
-    },
-    {
-        "algorithm": "Quantile Regression",
-        "production_status": "[Specialized]",
-        "training_speed": "Moderate (linear programming / IRLS on pinball loss)",
-        "inference_latency": "Microseconds (linear prediction)",
-        "scalability": "Moderate; heavier than least squares for very large n or p",
-        "missing_values": "No — impute first",
-        "interpretability": "High (conditional quantiles and prediction intervals)",
-        "key_hyperparameters": "quantile, max_iter",
-    },
-    {
         "algorithm": "Logistic Regression",
         "production_status": "[Production Workhorse]",
         "training_speed": "Fast (lbfgs / saga)",
@@ -201,26 +153,6 @@ TRADEOFFS = [
         "interpretability": "High (per-class coefficients on log-odds scale)",
         "key_hyperparameters": "C, solver, max_iter, class_weight",
     },
-    {
-        "algorithm": "Poisson GLM",
-        "production_status": "[Specialized]",
-        "training_speed": "Fast (IRLS / lbfgs)",
-        "inference_latency": "Microseconds",
-        "scalability": "High",
-        "missing_values": "No — impute first",
-        "interpretability": "High (log-link rate ratios)",
-        "key_hyperparameters": "alpha, max_iter",
-    },
-    {
-        "algorithm": "Tweedie GLM",
-        "production_status": "[Specialized]",
-        "training_speed": "Moderate (IRLS / lbfgs)",
-        "inference_latency": "Microseconds",
-        "scalability": "High",
-        "missing_values": "No — impute first",
-        "interpretability": "High (log-link expected loss)",
-        "key_hyperparameters": "power, alpha, link",
-    },
 ]
 
 CREDIT_SCHEMA: dict[str, Any] = {
@@ -245,12 +177,10 @@ def load_data() -> dict[str, Any]:
     """Load the three datasets used by this module."""
     X_housing, y_housing = load_california_housing()
     X_credit, y_credit = load_synthetic_credit()
-    X_insurance, y_count, y_amount = load_synthetic_insurance_claims()
     X_iris, y_iris = load_iris_data()
     return {
         "housing": (X_housing, y_housing),
         "credit": (X_credit, y_credit),
-        "insurance": (X_insurance, y_count, y_amount),
         "iris": (X_iris, y_iris),
     }
 
@@ -335,7 +265,7 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     predictions: dict[str, Any] = {}
 
-    # ---- Regression: OLS, Ridge, Lasso, ElasticNet, Huber ----------------
+    # ---- Regression: OLS, Polynomial, Ridge, Lasso, ElasticNet, SGD -------
     X_h, y_h = data["housing"]
     X_h_tr, X_h_te, y_h_tr, y_h_te = train_test_split(
         X_h, y_h, test_size=0.2, random_state=RANDOM_STATE
@@ -350,7 +280,6 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
             ElasticNet(alpha=0.01, l1_ratio=0.5, max_iter=10_000, random_state=RANDOM_STATE),
             "[Production Workhorse]",
         ),
-        ("Huber Regression", HuberRegressor(epsilon=1.35, alpha=0.0001, max_iter=1000), "[Specialized]"),
         ("SGD Regressor", SGDRegressor(
             loss="squared_error",
             penalty="l2",
@@ -365,9 +294,6 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
             n_iter_no_change=5,
             random_state=RANDOM_STATE,
         ), "[Specialized]"),
-        ("Bayesian Ridge", BayesianRidge(), "[Specialized]"),
-        ("ARD Regression", ARDRegression(max_iter=300), "[Specialized]"),
-        ("Quantile Regression", SMQuantileRegressor(quantile=0.5, max_iter=2000), "[Specialized]"),
     ]
     housing_preds: dict[str, np.ndarray] = {}
     for name, estimator, status in housing_estimators:
@@ -492,52 +418,6 @@ def train_and_benchmark(data: dict[str, Any] | None = None) -> dict[str, Any]:
         )
     )
 
-    # ---- Count / severity GLMs --------------------------------------------
-    X_i, y_count, y_amount = data["insurance"]
-    idx = np.arange(len(X_i))
-    idx_tr, idx_te = train_test_split(idx, test_size=0.2, random_state=RANDOM_STATE)
-    X_i_tr, X_i_te = X_i.iloc[idx_tr], X_i.iloc[idx_te]
-    count_tr, count_te = y_count.iloc[idx_tr], y_count.iloc[idx_te]
-    amount_tr, amount_te = y_amount.iloc[idx_tr], y_amount.iloc[idx_te]
-
-    for name, estimator, target_tr, target_te, status in [
-        (
-            "Poisson GLM",
-            PoissonRegressor(alpha=0.1, max_iter=1000),
-            count_tr,
-            count_te,
-            "[Specialized]",
-        ),
-        (
-            "Tweedie GLM",
-            TweedieRegressor(power=1.5, alpha=0.1, link="log", max_iter=1000),
-            amount_tr,
-            amount_te,
-            "[Specialized]",
-        ),
-    ]:
-        pipe = Pipeline([("prep", build_preprocessor(X_i_tr, scale=True)), ("model", estimator)])
-        t0 = time.perf_counter()
-        pipe.fit(X_i_tr, target_tr)
-        fit_time = time.perf_counter() - t0
-        t0 = time.perf_counter()
-        pred = pipe.predict(X_i_te)
-        predict_time = time.perf_counter() - t0
-        metrics = regression_metrics(target_te, pred)
-        models[name] = pipe
-        predictions[name] = {"y_true": np.asarray(target_te), "y_pred": pred}
-        rows.append(
-            _row(
-                name,
-                "regression",
-                "Synthetic Insurance Claims (count)" if name == "Poisson GLM" else "Synthetic Insurance Claims (amount)",
-                status,
-                fit_time,
-                predict_time,
-                **metrics,
-            )
-        )
-
     benchmark = pd.DataFrame(rows)
     return {
         "benchmark": benchmark,
@@ -578,7 +458,7 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         plot_calibration_curves(
             preds["credit"]["y_true"],
             {"Logistic Regression": preds["credit"]["y_prob"]},
-            plots_dir / "calibration.png",
+            output_path=plots_dir / "calibration.png",
             title="Logistic Regression — calibration",
         )
         plot_regression_diagnostics(
@@ -599,13 +479,12 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         "primary_metric": "roc_auc",
         "higher_is_better": True,
         "default_model": "Logistic Regression",
-        "datasets": ["California Housing", "Synthetic Credit Default", "Iris", "Synthetic Insurance Claims"],
+        "datasets": ["California Housing", "Synthetic Credit Default", "Iris"],
         "input_schema": CREDIT_SCHEMA,
         "tradeoffs": TRADEOFFS,
         "benchmark": to_jsonable(benchmark.to_dict(orient="records")),
         "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "plots/roc_pr.png", "plots/calibration.png", "plots/ridge_diagnostics.png"],
         "notes": (
-            "Poisson GLM is evaluated on claim counts; Tweedie GLM (power=1.5) is evaluated on aggregate claim amount. "
             "Polynomial Regression is a degree-2 expansion on California Housing, SGD Regressor/Classifier are online linear baselines, "
             "and Softmax Regression is evaluated on the three-class Iris dataset (macro-averaged precision/recall/F1 and OVR ROC-AUC)."
         ),
@@ -648,7 +527,7 @@ def predict_live(models: dict[str, Any], inputs: dict[str, Any], model_name: str
             },
         }
     pred = float(model.predict(row)[0])
-    label = "Predicted claim count" if name == "Poisson GLM" else "Predicted claim amount ($)" if name == "Tweedie GLM" else "Predicted median house value ($100k)"
+    label = "Predicted median house value ($100k)"
     return {
         "task": "regression",
         "prediction": pred,

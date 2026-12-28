@@ -4,8 +4,8 @@ Two unsupervised families in one benchmark:
 
 * Anomaly detection — Isolation Forest, One-Class SVM, Local Outlier Factor
   (novelty mode) and Elliptic Envelope, evaluated against planted anomalies.
-* Association rules — Apriori and FP-Growth over a synthetic grocery basket,
-  compared by frequent-itemset count, rule count, confidence and lift.
+* Association rules — Apriori over a synthetic grocery basket, reported by
+  frequent-itemset count, rule count, confidence and lift.
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ MODULE_NAME = "08_anomaly_and_association"
 TITLE = "Anomaly Detection & Association Rules"
 DESCRIPTION = (
     "Unsupervised outlier detection with tree, margin, density and covariance "
-    "methods, plus frequent-itemset mining and association-rule ranking."
+    "methods, plus Apriori frequent-itemset mining and association-rule ranking."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -62,7 +62,7 @@ TRADEOFFS = [
         "inference_latency": "Very low (tree ensemble path length)",
         "scalability": "Excellent; subsampling and parallel trees",
         "missing_values": "No (sklearn) — impute first",
-        "interpretability": "Moderate (path length, SHAP/feature contribution)",
+        "interpretability": "Moderate (path length, feature contribution)",
         "key_hyperparameters": "n_estimators, max_samples, contamination, max_features",
     },
     {
@@ -101,16 +101,6 @@ TRADEOFFS = [
         "training_speed": "Slow on dense/long baskets; repeated candidate generation",
         "inference_latency": "Not applicable (offline mining)",
         "scalability": "Limited; candidate explosion",
-        "missing_values": "Not applicable",
-        "interpretability": "Very high (support, confidence, lift)",
-        "key_hyperparameters": "min_support, min_confidence, max_len",
-    },
-    {
-        "algorithm": "FP-Growth",
-        "production_status": "[Production Workhorse]",
-        "training_speed": "Fast; compressed FP-tree, no candidate generation",
-        "inference_latency": "Not applicable (offline mining)",
-        "scalability": "Good for sparse transaction data",
         "missing_values": "Not applicable",
         "interpretability": "Very high (support, confidence, lift)",
         "key_hyperparameters": "min_support, min_confidence, max_len",
@@ -164,8 +154,8 @@ def _make_anomaly_estimators() -> list[tuple[str, Any, str]]:
 def _association_rules(
     transactions: list[list[str]], min_support: float = 0.03, min_confidence: float = 0.5, max_len: int = 3
 ) -> dict[str, Any]:
-    """Mine frequent itemsets and rules with both Apriori and FP-Growth."""
-    from mlxtend.frequent_patterns import apriori, association_rules, fpgrowth
+    """Mine frequent itemsets and rules with Apriori."""
+    from mlxtend.frequent_patterns import apriori, association_rules
     from mlxtend.preprocessing import TransactionEncoder
 
     te = TransactionEncoder()
@@ -176,7 +166,6 @@ def _association_rules(
     rows: list[dict[str, Any]] = []
     for name, miner, status in [
         ("Apriori", apriori, "[Foundational]"),
-        ("FP-Growth", fpgrowth, "[Production Workhorse]"),
     ]:
         t0 = time.perf_counter()
         frequent = miner(basket, min_support=min_support, use_colnames=True, max_len=max_len)
@@ -306,13 +295,13 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         )
         import matplotlib.pyplot as plt
 
-        fig, axes = plt.subplots(1, 2, figsize=(13, 4.8))
-        for ax, (name, rules) in zip(axes, results["association"]["rules"].items()):
-            top = rules.head(8).iloc[::-1]
-            labels = [f"{a} → {c}" for a, c in zip(top["antecedent"], top["consequent"])]
-            ax.barh(labels, top["lift"], color="#2563eb", alpha=0.88)
-            ax.axvline(1.0, color="#dc2626", linestyle="--", lw=1)
-            ax.set(title=f"{name} — top rules by lift", xlabel="Lift")
+        fig, ax = plt.subplots(figsize=(8.5, 4.8))
+        name, rules = next(iter(results["association"]["rules"].items()))
+        top = rules.head(8).iloc[::-1]
+        labels = [f"{a} → {c}" for a, c in zip(top["antecedent"], top["consequent"])]
+        ax.barh(labels, top["lift"], color="#2563eb", alpha=0.88)
+        ax.axvline(1.0, color="#dc2626", linestyle="--", lw=1)
+        ax.set(title=f"{name} — top rules by lift", xlabel="Lift")
         fig.tight_layout()
         fig.savefig(plots_dir / "association_rules.png", dpi=150, bbox_inches="tight")
         plt.close(fig)
@@ -332,7 +321,7 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         "tradeoffs": TRADEOFFS,
         "benchmark": to_jsonable(benchmark.to_dict(orient="records")),
         "top_rules": top_rules,
-        "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "rules_apriori.csv", "rules_fpgrowth.csv", "plots/roc_pr.png", "plots/anomaly_scores.png", "plots/association_rules.png"],
+        "artifacts": ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "rules_apriori.csv", "plots/roc_pr.png", "plots/anomaly_scores.png", "plots/association_rules.png"],
         "notes": (
             "Anomaly detectors are fit unsupervised on the training split (contamination/nu = 0.05) and evaluated against planted labels. "
             "Scores are negated sklearn decision_function values so that higher always means more anomalous. "

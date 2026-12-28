@@ -1,13 +1,11 @@
 """Module 07 — Dimensionality Reduction and Manifold Learning.
 
-Compares PCA, Incremental PCA, Kernel PCA, Truncated SVD, FastICA, Factor
-Analysis, NMF, PLS, Isomap, LLE, Classical MDS, Gaussian Random Projection,
-t-SNE, UMAP and Mutual-Information feature selection on the 30-feature
-breast-cancer dataset.
-Supervised downstream accuracy uses a leakage-safe Logistic Regression trained
-on training embeddings; trustworthiness measures local-neighbourhood fidelity.
-t-SNE and Classical MDS are transductive, so their downstream scores are
-cross-validated on the training embedding and the limitation is reported.
+Compares PCA, Kernel PCA, Isomap, Locally Linear Embedding (LLE), Classical MDS
+and t-SNE on the 30-feature breast-cancer dataset.  Supervised downstream
+accuracy uses a leakage-safe Logistic Regression trained on training
+embeddings; trustworthiness measures local-neighbourhood fidelity.  t-SNE and
+Classical MDS are transductive, so their downstream scores are cross-validated
+on the training embedding and the limitation is reported.
 """
 from __future__ import annotations
 
@@ -23,27 +21,23 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
-from sklearn.decomposition import NMF, PCA, FactorAnalysis, FastICA, IncrementalPCA, KernelPCA, TruncatedSVD
-from sklearn.feature_selection import SelectKBest, mutual_info_classif
+from sklearn.decomposition import PCA, KernelPCA
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.manifold import MDS, TSNE, Isomap, LocallyLinearEmbedding, trustworthiness
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
-from sklearn.random_projection import GaussianRandomProjection
+from sklearn.preprocessing import StandardScaler
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from utils import (
     RANDOM_STATE,
-    PLSRegressionTransformer,
     classification_metrics,
     format_benchmark_table,
     load_breast_cancer_data,
-    plot_feature_importance,
     plot_roc_pr_curves,
     to_jsonable,
 )
@@ -53,8 +47,8 @@ warnings.filterwarnings("ignore")
 MODULE_NAME = "07_dimensionality_and_manifolds"
 TITLE = "Dimensionality Reduction & Manifold Learning"
 DESCRIPTION = (
-    "Linear, random-projection, latent-factor, kernel, sparse SVD, neighbourhood "
-    "embeddings and information-theoretic feature selection for high-dimensional tabular data."
+    "Linear, kernel and neighbourhood embeddings for high-dimensional tabular "
+    "data: PCA, Kernel PCA, Isomap, LLE, Classical MDS and t-SNE."
 )
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACT_DIR = ROOT / "artifacts" / MODULE_NAME
@@ -71,16 +65,6 @@ TRADEOFFS = [
         "key_hyperparameters": "n_components, svd_solver, whiten",
     },
     {
-        "algorithm": "Incremental PCA",
-        "production_status": "[Production Workhorse]",
-        "training_speed": "Fast; streaming mini-batches",
-        "inference_latency": "Microseconds",
-        "scalability": "Excellent for out-of-core / large n",
-        "missing_values": "No — impute first",
-        "interpretability": "High",
-        "key_hyperparameters": "n_components, batch_size",
-    },
-    {
         "algorithm": "Kernel PCA",
         "production_status": "[Specialized]",
         "training_speed": "Moderate–high; O(n²) kernel matrix",
@@ -89,56 +73,6 @@ TRADEOFFS = [
         "missing_values": "No — impute first",
         "interpretability": "Low–moderate",
         "key_hyperparameters": "n_components, kernel, gamma, degree",
-    },
-    {
-        "algorithm": "Truncated SVD",
-        "production_status": "[Production Workhorse]",
-        "training_speed": "Fast; randomized SVD",
-        "inference_latency": "Microseconds",
-        "scalability": "Excellent for sparse / very high-dimensional matrices",
-        "missing_values": "No — impute first",
-        "interpretability": "High (latent factors, loadings)",
-        "key_hyperparameters": "n_components, algorithm, n_iter",
-    },
-    {
-        "algorithm": "FastICA",
-        "production_status": "[Specialized]",
-        "training_speed": "Fast; iterative fixed-point independent component estimation",
-        "inference_latency": "Microseconds (linear unmixing matrix)",
-        "scalability": "High; converges best after standardisation and whitening",
-        "missing_values": "No — impute first",
-        "interpretability": "Moderate (independent latent components; sign/order ambiguous)",
-        "key_hyperparameters": "n_components, whiten, max_iter, tol, fun",
-    },
-    {
-        "algorithm": "Factor Analysis",
-        "production_status": "[Specialized]",
-        "training_speed": "Fast; iterative EM / SVD factor extraction",
-        "inference_latency": "Microseconds",
-        "scalability": "High; scales with p² and latent dimension",
-        "missing_values": "No — impute first",
-        "interpretability": "High (Gaussian latent factors + noise variance)",
-        "key_hyperparameters": "n_components, svd_method, max_iter, rotation",
-    },
-    {
-        "algorithm": "NMF",
-        "production_status": "[Specialized]",
-        "training_speed": "Moderate; multiplicative updates / coordinate descent",
-        "inference_latency": "Microseconds (linear projection)",
-        "scalability": "Good on non-negative features; sparse-friendly",
-        "missing_values": "No — impute first",
-        "interpretability": "High (parts-based additive basis, non-negative loadings)",
-        "key_hyperparameters": "n_components, init, beta_loss, max_iter, alpha_W, alpha_H",
-    },
-    {
-        "algorithm": "PLS Regression",
-        "production_status": "[Specialized]",
-        "training_speed": "Fast; NIPALS / SVD on cross-covariance",
-        "inference_latency": "Microseconds",
-        "scalability": "High; especially p >> n or strongly correlated features",
-        "missing_values": "No — impute first",
-        "interpretability": "High for chemometrics/spectroscopy (latent variables correlate with y)",
-        "key_hyperparameters": "n_components, scale, max_iter, algo",
     },
     {
         "algorithm": "Isomap",
@@ -171,16 +105,6 @@ TRADEOFFS = [
         "key_hyperparameters": "n_components, metric, dissimilarity, n_init, max_iter",
     },
     {
-        "algorithm": "Gaussian Random Projection",
-        "production_status": "[Specialized]",
-        "training_speed": "Very fast; random matrix multiply (no fitting objective)",
-        "inference_latency": "Microseconds (matrix multiply)",
-        "scalability": "Excellent for very high-dimensional data; Johnson–Lindenstrauss bound",
-        "missing_values": "No — impute first",
-        "interpretability": "Low (random axes; distances approximately preserved)",
-        "key_hyperparameters": "n_components, eps, random_state",
-    },
-    {
         "algorithm": "t-SNE",
         "production_status": "[Specialized]",
         "training_speed": "Slow; O(n²) or Barnes-Hut O(n log n)",
@@ -189,26 +113,6 @@ TRADEOFFS = [
         "missing_values": "No — impute first",
         "interpretability": "Low–moderate (visual only; distances not global)",
         "key_hyperparameters": "perplexity, learning_rate, max_iter, early_exaggeration",
-    },
-    {
-        "algorithm": "UMAP",
-        "production_status": "[Specialized]",
-        "training_speed": "Moderate; nearest-neighbour graph + SGD",
-        "inference_latency": "Low–moderate (transform via learned graph)",
-        "scalability": "Good for medium/large n; supports transform",
-        "missing_values": "No — impute first",
-        "interpretability": "Low–moderate (visual + downstream features)",
-        "key_hyperparameters": "n_neighbors, min_dist, n_components, metric",
-    },
-    {
-        "algorithm": "Mutual Information Selection",
-        "production_status": "[Production Workhorse]",
-        "training_speed": "Fast; univariate nonparametric estimates",
-        "inference_latency": "Zero at inference (column subset)",
-        "scalability": "High; univariate and parallel-friendly",
-        "missing_values": "No — impute first",
-        "interpretability": "High (per-feature relevance scores)",
-        "key_hyperparameters": "k, score_func, random_state via resampling",
     },
 ]
 
@@ -238,16 +142,11 @@ def load_data() -> tuple[pd.DataFrame, pd.Series]:
     return load_breast_cancer_data()
 
 
-def build_preprocessor(X: pd.DataFrame, non_negative: bool = False) -> ColumnTransformer:
-    """Median-impute numeric features and scale for distance/variance methods.
-
-    ``non_negative=True`` uses MinMaxScaler to preserve the non-negativity
-    required by NMF.
-    """
+def build_preprocessor(X: pd.DataFrame) -> ColumnTransformer:
+    """Median-impute numeric features and scale them."""
     numeric = X.select_dtypes(include=["number", "bool"]).columns.tolist()
-    scaler: Any = MinMaxScaler(clip=True) if non_negative else StandardScaler()
     return ColumnTransformer(
-        [("num", Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", scaler)]), numeric)],
+        [("num", Pipeline([("imputer", SimpleImputer(strategy="median")), ("scaler", StandardScaler())]), numeric)],
         remainder="drop",
     )
 
@@ -264,28 +163,29 @@ def _logreg() -> LogisticRegression:
     return LogisticRegression(max_iter=3000, class_weight="balanced", random_state=RANDOM_STATE)
 
 
-def _embedding_2d(
-    reducer: Any,
-    X_train_t: np.ndarray,
-    X_test_t: np.ndarray,
-    name: str,
-    y_train: np.ndarray | None = None,
-) -> np.ndarray:
+def _embedding_2d(reducer: Any, X_train_t: np.ndarray, name: str) -> np.ndarray:
     """Fit a 2-D copy of a reducer for visualization only."""
     if name == "t-SNE":
-        return TSNE(n_components=2, perplexity=30, max_iter=1000, learning_rate="auto", init="pca", random_state=RANDOM_STATE).fit_transform(X_train_t)
-    if name == "NMF":
-        return NMF(n_components=2, init="nndsvda", max_iter=500, random_state=RANDOM_STATE).fit_transform(X_train_t)
-    if name == "PLS Regression":
-        reducer2 = clone(reducer)
-        reducer2.set_params(n_components=2)
-        if y_train is None:
-            raise ValueError("PLS embeddings require y_train")
-        reducer2.fit(X_train_t, y_train)
-        return reducer2.transform(X_train_t)
+        return TSNE(
+            n_components=2,
+            perplexity=30,
+            max_iter=1000,
+            learning_rate="auto",
+            init="pca",
+            random_state=RANDOM_STATE,
+        ).fit_transform(X_train_t)
     reducer2 = clone(reducer)
     reducer2.set_params(n_components=2)
     return reducer2.fit_transform(X_train_t)
+
+
+def train_test_split_stratified(
+    X: pd.DataFrame, y: pd.Series
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
+    """Stratified 80/20 split with the shared random state."""
+    from sklearn.model_selection import train_test_split
+
+    return train_test_split(X, y, test_size=0.2, stratify=y, random_state=RANDOM_STATE)
 
 
 def train_and_benchmark(
@@ -299,39 +199,24 @@ def train_and_benchmark(
     rows: list[dict[str, Any]] = []
     models: dict[str, Any] = {}
     embeddings_2d: dict[str, np.ndarray] = {}
-    tsne_embedding: np.ndarray | None = None
-    umap_embedding: np.ndarray | None = None
 
-    nonneg_prep = build_preprocessor(X_train, non_negative=True)
-    X_tr_nn = nonneg_prep.fit_transform(X_train)
-    X_te_nn = nonneg_prep.transform(X_test)
-
-    # ---- Linear, latent-factor, matrix-factorisation, supervised and manifold --
     reducer_specs = [
-        ("PCA", PCA(n_components=10, random_state=RANDOM_STATE), "[Production Workhorse]", False, False),
-        ("Incremental PCA", IncrementalPCA(n_components=10, batch_size=64), "[Production Workhorse]", False, False),
-        ("Kernel PCA", KernelPCA(n_components=10, kernel="rbf", gamma=0.02, random_state=RANDOM_STATE), "[Specialized]", False, False),
-        ("Truncated SVD", TruncatedSVD(n_components=10, random_state=RANDOM_STATE), "[Production Workhorse]", False, False),
-        ("FastICA", FastICA(n_components=10, whiten="unit-variance", max_iter=500, random_state=RANDOM_STATE), "[Specialized]", False, False),
-        ("Factor Analysis", FactorAnalysis(n_components=10, random_state=RANDOM_STATE), "[Specialized]", False, False),
-        ("NMF", NMF(n_components=10, init="nndsvda", max_iter=1000, random_state=RANDOM_STATE), "[Specialized]", False, True),
-        ("PLS Regression", PLSRegressionTransformer(n_components=10, scale=False), "[Specialized]", True, False),
-        ("Isomap", Isomap(n_components=10, n_neighbors=15), "[Specialized]", False, False),
-        ("Locally Linear Embedding (LLE)", LocallyLinearEmbedding(n_components=10, n_neighbors=15, method="standard", random_state=RANDOM_STATE), "[Specialized]", False, False),
-        ("Gaussian Random Projection", GaussianRandomProjection(n_components=10, random_state=RANDOM_STATE), "[Specialized]", False, False),
+        ("PCA", PCA(n_components=10, random_state=RANDOM_STATE), "[Production Workhorse]"),
+        ("Kernel PCA", KernelPCA(n_components=10, kernel="rbf", gamma=0.02, random_state=RANDOM_STATE), "[Specialized]"),
+        ("Isomap", Isomap(n_components=10, n_neighbors=15), "[Specialized]"),
+        (
+            "Locally Linear Embedding (LLE)",
+            LocallyLinearEmbedding(n_components=10, n_neighbors=15, method="standard", random_state=RANDOM_STATE),
+            "[Specialized]",
+        ),
     ]
-    for name, reducer, status, supervised, non_negative in reducer_specs:
-        fit_X = X_tr_nn if non_negative else X_tr
-        eval_X = X_te_nn if non_negative else X_te
+    for name, reducer, status in reducer_specs:
         t0 = time.perf_counter()
-        if supervised:
-            reducer.fit(fit_X, y_train)
-        else:
-            reducer.fit(fit_X)
+        reducer.fit(X_tr)
         fit_time = time.perf_counter() - t0
         t0 = time.perf_counter()
-        Z_tr = reducer.transform(fit_X)
-        Z_te = reducer.transform(eval_X)
+        Z_tr = reducer.transform(X_tr)
+        Z_te = reducer.transform(X_te)
         transform_time = time.perf_counter() - t0
         clf = _logreg()
         clf.fit(Z_tr, y_train)
@@ -342,10 +227,10 @@ def train_and_benchmark(
         recon = np.nan
         if hasattr(reducer, "inverse_transform"):
             try:
-                recon = float(mean_squared_error(eval_X, reducer.inverse_transform(Z_te)))
+                recon = float(mean_squared_error(X_te, reducer.inverse_transform(Z_te)))
             except Exception:
                 recon = np.nan
-        trust = float(trustworthiness(fit_X, Z_tr, n_neighbors=10))
+        trust = float(trustworthiness(X_tr, Z_tr, n_neighbors=10))
         rows.append(
             {
                 "algorithm": name,
@@ -364,17 +249,12 @@ def train_and_benchmark(
         )
         models[f"{name} + Logistic Regression"] = Pipeline(
             [
-                ("prep", build_preprocessor(X_train, non_negative=non_negative)),
+                ("prep", build_preprocessor(X_train)),
                 ("reduce", clone(reducer)),
                 ("model", _logreg()),
             ]
         ).fit(X_train, y_train)
-        try:
-            embeddings_2d[name] = _embedding_2d(
-                reducer, fit_X, eval_X, name, np.asarray(y_train) if supervised else None
-            )
-        except Exception:
-            pass
+        embeddings_2d[name] = _embedding_2d(reducer, X_tr, name)
 
     # ---- Classical MDS (transductive) -------------------------------------
     t0 = time.perf_counter()
@@ -406,7 +286,14 @@ def train_and_benchmark(
 
     # ---- t-SNE (transductive) ---------------------------------------------
     t0 = time.perf_counter()
-    tsne = TSNE(n_components=2, perplexity=30, max_iter=1000, learning_rate="auto", init="pca", random_state=RANDOM_STATE)
+    tsne = TSNE(
+        n_components=2,
+        perplexity=30,
+        max_iter=1000,
+        learning_rate="auto",
+        init="pca",
+        random_state=RANDOM_STATE,
+    )
     tsne_embedding = tsne.fit_transform(X_tr)
     fit_time = time.perf_counter() - t0
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
@@ -431,87 +318,6 @@ def train_and_benchmark(
     )
     embeddings_2d["t-SNE"] = tsne_embedding
 
-    # ---- UMAP --------------------------------------------------------------
-    from umap import UMAP
-
-    umap = UMAP(n_components=10, n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=RANDOM_STATE)
-    t0 = time.perf_counter()
-    Z_tr = umap.fit_transform(X_tr)
-    fit_time = time.perf_counter() - t0
-    t0 = time.perf_counter()
-    Z_te = umap.transform(X_te)
-    transform_time = time.perf_counter() - t0
-    clf = _logreg()
-    clf.fit(Z_tr, y_train)
-    pred = clf.predict(Z_te)
-    prob = clf.predict_proba(Z_te)[:, 1]
-    metrics = classification_metrics(y_test, pred, prob)
-    rows.append(
-        {
-            "algorithm": "UMAP",
-            "task": "manifold_learning",
-            "dataset": "Breast Cancer Wisconsin (30 features)",
-            "production_status": "[Specialized]",
-            "n_components": 10,
-            "downstream_model": "LogisticRegression",
-            **metrics,
-            "trustworthiness": float(trustworthiness(X_tr, Z_tr, n_neighbors=10)),
-            "explained_variance": np.nan,
-            "reconstruction_mse": np.nan,
-            "fit_time_s": fit_time,
-            "transform_time_s": transform_time,
-        }
-    )
-    models["UMAP + Logistic Regression"] = Pipeline(
-        [
-            ("prep", build_preprocessor(X_train)),
-            ("reduce", UMAP(n_components=10, n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=RANDOM_STATE)),
-            ("model", _logreg()),
-        ]
-    ).fit(X_train, y_train)
-    umap_embedding = UMAP(n_components=2, n_neighbors=15, min_dist=0.1, metric="euclidean", random_state=RANDOM_STATE).fit_transform(X_tr)
-    embeddings_2d["UMAP"] = umap_embedding
-
-    # ---- Mutual Information feature selection -----------------------------
-    selector = SelectKBest(score_func=mutual_info_classif, k=10)
-    t0 = time.perf_counter()
-    Z_tr = selector.fit_transform(X_tr, y_train)
-    fit_time = time.perf_counter() - t0
-    t0 = time.perf_counter()
-    Z_te = selector.transform(X_te)
-    transform_time = time.perf_counter() - t0
-    clf = _logreg()
-    clf.fit(Z_tr, y_train)
-    pred = clf.predict(Z_te)
-    prob = clf.predict_proba(Z_te)[:, 1]
-    metrics = classification_metrics(y_test, pred, prob)
-    mi_scores = pd.DataFrame(
-        {"feature": X.columns, "mutual_information": selector.scores_}
-    ).sort_values("mutual_information", ascending=False).reset_index(drop=True)
-    rows.append(
-        {
-            "algorithm": "Mutual Information Selection",
-            "task": "feature_selection",
-            "dataset": "Breast Cancer Wisconsin (30 features)",
-            "production_status": "[Production Workhorse]",
-            "n_components": 10,
-            "downstream_model": "LogisticRegression",
-            **metrics,
-            "trustworthiness": np.nan,
-            "explained_variance": np.nan,
-            "reconstruction_mse": np.nan,
-            "fit_time_s": fit_time,
-            "transform_time_s": transform_time,
-        }
-    )
-    models["Mutual Info + Logistic Regression"] = Pipeline(
-        [
-            ("prep", build_preprocessor(X_train)),
-            ("reduce", SelectKBest(score_func=mutual_info_classif, k=10)),
-            ("model", _logreg()),
-        ]
-    ).fit(X_train, y_train)
-
     # PCA downstream predictions for the default live model / plots.
     pca_pipe = models["PCA + Logistic Regression"]
     prob_pca = pca_pipe.predict_proba(X_test)[:, 1]
@@ -527,21 +333,11 @@ def train_and_benchmark(
         "predictions": {"y_true": np.asarray(y_test), "y_prob": prob_pca, "y_pred": pred_pca},
         "embeddings_2d": embeddings_2d,
         "y_train": np.asarray(y_train),
-        "mi_scores": mi_scores,
         "input_schema": _numeric_schema(X),
         "default_model": "PCA + Logistic Regression",
         "pca_pipe": pca_pipe,
         "pca_test_prob": prob_pca,
     }
-
-
-def train_test_split_stratified(
-    X: pd.DataFrame, y: pd.Series
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
-    """Stratified 80/20 split with the shared random state."""
-    from sklearn.model_selection import train_test_split
-
-    return train_test_split(X, y, test_size=0.2, stratify=y, random_state=RANDOM_STATE)
 
 
 def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None) -> Path:
@@ -553,7 +349,6 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
     benchmark: pd.DataFrame = results["benchmark"]
     benchmark.to_csv(out / "benchmark.csv", index=False)
     joblib.dump(results["models"], out / "models.joblib")
-    results["mi_scores"].to_csv(out / "mutual_info_scores.csv", index=False)
     pd.DataFrame(results["predictions"]).to_csv(out / "predictions.csv", index=False)
 
     try:
@@ -564,11 +359,6 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
             {"PCA + Logistic Regression": results["predictions"]["y_prob"]},
             plots_dir / "roc_pr.png",
             title="PCA (10) + Logistic Regression — ROC / PR",
-        )
-        plot_feature_importance(
-            results["mi_scores"].head(15).rename(columns={"mutual_information": "importance"}),
-            plots_dir / "mutual_info.png",
-            title="Mutual information — top features",
         )
         for name, emb in results["embeddings_2d"].items():
             fig, ax = plt.subplots(figsize=(7.2, 5.4))
@@ -595,15 +385,13 @@ def save_artifacts(results: dict[str, Any], output_dir: str | Path | None = None
         "input_schema": results["input_schema"],
         "tradeoffs": TRADEOFFS,
         "benchmark": to_jsonable(benchmark.to_dict(orient="records")),
-        "top_mutual_information": to_jsonable(results["mi_scores"].head(15).to_dict(orient="records")),
         "artifacts": sorted(
-            ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv", "mutual_info_scores.csv"]
+            ["benchmark.csv", "models.joblib", "metadata.json", "predictions.csv"]
             + [f"plots/{path.name}" for path in plots_dir.glob("*.png")]
         ),
         "notes": (
             "The live model is PCA(10) + Logistic Regression. "
             "t-SNE and Classical MDS are transductive: they have no transform for unseen data, so their downstream scores are 5-fold CV on the training embedding and they are unsuitable as production feature transforms. "
-            "Gaussian Random Projection is a fast data-independent distance-preserving linear map. "
             "Trustworthiness uses 10 neighbours and measures how well local neighbourhoods survive the projection."
         ),
     }
@@ -648,7 +436,20 @@ def run_pipeline(output_dir: str | Path | None = None) -> dict[str, Any]:
 def main() -> None:
     results = run_pipeline()
     benchmark = results["benchmark"]
-    cols = ["algorithm", "production_status", "n_components", "downstream_model", "downstream_accuracy", "downstream_f1", "roc_auc", "trustworthiness", "explained_variance", "reconstruction_mse", "fit_time_s", "transform_time_s"]
+    cols = [
+        "algorithm",
+        "production_status",
+        "n_components",
+        "downstream_model",
+        "downstream_accuracy",
+        "downstream_f1",
+        "roc_auc",
+        "trustworthiness",
+        "explained_variance",
+        "reconstruction_mse",
+        "fit_time_s",
+        "transform_time_s",
+    ]
     print(f"\n{TITLE} — benchmark\n" + "=" * 120)
     print(format_benchmark_table(benchmark[[c for c in cols if c in benchmark.columns]]))
     valid = benchmark.dropna(subset=["downstream_accuracy"]).sort_values("downstream_accuracy", ascending=False)

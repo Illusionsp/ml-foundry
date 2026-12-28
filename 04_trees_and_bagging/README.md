@@ -1,175 +1,79 @@
 # 04 · Decision Trees & Bagging Ensembles
 
-> **Production status tags:** `[Production Workhorse]` Bagging Classifier, Random Forest, Extra Trees · `[Specialized]` Pasting Classifier, Random Patches (Bagging), Random Subspaces (Bagging) · `[Foundational]` Decision Tree (CART, Gini)
+> **Book coverage:** this module keeps the strict book-core algorithms only. Production status tags: `[Production Workhorse]` Bagging Classifier, Random Forest, Extra Trees, `[Foundational]` Decision Tree (CART, Gini).
 
-A single decision tree is the most interpretable non-linear model; an ensemble of trees is one of the strongest off-the-shelf tabular models. This module bridges the two: it benchmarks a CART tree split by **Gini impurity**, four **Bagging**-API variants (Bootstrap Aggregating, Pasting, Random Patches and Random Subspaces), and the specialised **Random Forest** and **Extra Trees** ensembles on the imbalanced synthetic credit-default dataset. The earlier duplicate entropy-tree entry was removed because it read the same CART family with only a `criterion` change; Gini is the cheaper default and entropy can be selected via `DecisionTreeClassifier(criterion="entropy")` when needed.
+## Overview
 
----
+From an interpretable single CART tree to variance-reducing bootstrap ensembles: Decision Tree (Gini), Bagging Classifier, Random Forest and Extra Trees on the imbalanced synthetic credit-default dataset. Trees need no feature scaling, but imputation and one-hot encoding still live inside leakage-safe Pipelines.
 
-## 1. Mathematical intuition & objective functions
+## Algorithms and objectives
 
-### 1.1 CART splitting criteria
+### Decision Tree (CART, Gini)
 
-A tree recursively partitions the feature space into axis-aligned leaves. At each node $m$ holding $n_m$ samples with class proportions $p_{mk}$, a candidate split $s = (j, t)$ ("feature $j \le t$?") divides the node into left and right children. CART greedily chooses the split that maximizes the **impurity decrease**:
+Recursively chooses the split minimizing Gini impurity $1-\sum_k p_k^2$. Deep trees have low bias and high variance; `class_weight='balanced'` handles the ~8% default rate.
 
-$$
-\Delta I(s) = I(m) - \frac{n_L}{n_m} I(L) - \frac{n_R}{n_m} I(R)
-$$
+### Bagging Classifier
 
-with one of two impurity functions:
+Fits shallow CART trees on bootstrap samples and averages predictions; bagging reduces variance without increasing bias much.
 
-**Gini impurity**
+### Random Forest
 
-$$
-I_{\text{Gini}}(m) = 1 - \sum_{k=1}^{K} p_{mk}^2
-$$
+Bagging with random feature subsets at every split, further decorrelating trees; strong general-purpose tabular baseline.
 
-$I_{\text{Gini}} = 0$ for a pure node, $1 - 1/K$ for a uniform node. It is the expected error rate if a random sample is labelled according to the node distribution. Splitting maximizes the decrease in Gini (default in scikit-learn).
+### Extra Trees
 
-**Entropy / information gain**
+Randomizes split thresholds in addition to feature subsets, producing even lower-variance trees at the cost of slightly higher bias.
 
-$$
-I_{\text{Entropy}}(m) = -\sum_{k=1}^{K} p_{mk}\log_2 p_{mk},
-\qquad
-\text{InformationGain}(s) = H(m) - \frac{n_L}{n_m}H(L) - \frac{n_R}{n_m}H(R)
-$$
+## Experimental protocol
 
-Entropy penalizes uncertainty logarithmically and is more sensitive to small probability changes in pure nodes; in practice Gini and entropy produce very similar trees, with entropy occasionally favouring more balanced splits. The benchmark fits `DecisionTreeClassifier(criterion="gini", max_depth=6, min_samples_leaf=25, class_weight="balanced")`. The same CART implementation also supports `criterion="entropy"`; it is a hyperparameter choice rather than a separate algorithm entry.
+- **Synthetic Credit Default** (6,000 rows, 12 mixed features, ~8% positives, missing values).
+- Stratified 80/20 train/test split (`RANDOM_STATE = 42`); ROC-AUC is the headline metric, with PR-AUC/F1/Brier/log-loss also reported.
+- Median/mode imputation and `OneHotEncoder(handle_unknown='ignore')` are fit inside each Pipeline; no scaling is needed for trees.
+- Bagging, Random Forest and Extra Trees use 150–300 shallow-to-medium trees with balanced class weights.
 
-**Cost-complexity pruning** (optional, post-hoc): minimize $R_\alpha(T) = R(T) + \alpha|T|$, trading leaf purity against tree size. Without pruning, a fully grown tree can memorize the training set, yielding near-zero bias and huge variance — the motivation for bagging.
+## Benchmark snapshot
 
-### 1.2 Bootstrap aggregation (bagging)
+Results from the reproducible pipeline run on this machine (`RANDOM_STATE = 42`); exact values depend on library versions and hardware.
 
-Given a base learner, bagging fits $B$ copies on bootstrap resamples and averages their predictions:
+| algorithm | production_status | accuracy | precision | recall | f1 | roc_auc | pr_auc | brier_score | fit_time_s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Decision Tree (CART, Gini) | [Foundational] | 0.6892 | 0.1667 | 0.7113 | 0.2701 | 0.7352 | 0.2567 | 0.1876 | 0.0740 |
+| Bagging Classifier | [Production Workhorse] | 0.8542 | 0.2651 | 0.4536 | 0.3346 | 0.7867 | 0.2652 | 0.1116 | 1.9781 |
+| Random Forest | [Production Workhorse] | 0.8975 | 0.3088 | 0.2165 | 0.2545 | 0.7973 | 0.2623 | 0.0808 | 3.3909 |
+| Extra Trees | [Production Workhorse] | 0.8567 | 0.2611 | 0.4227 | 0.3228 | 0.7818 | 0.2450 | 0.1219 | 1.5928 |
 
-$$
-\hat{f}_{\text{bag}}(x) = \frac{1}{B}\sum_{b=1}^{B} \hat{f}_b(x)
-$$
+## Production trade-offs
 
-If base predictions have variance $\sigma^2$ and pairwise correlation $\rho$, the variance of the average is
+| algorithm | production_status | training_speed | inference_latency | scalability | missing_values | interpretability | key_hyperparameters |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Decision Tree (CART, Gini) | [Foundational] | Fast; O(n_features · n log n) | Microseconds (depth-bounded traversal) | Good; depth and leaf size control memory | No (sklearn CART) — impute first | Very high (human-readable rules) | max_depth, min_samples_leaf, ccp_alpha, class_weight |
+| Bagging Classifier | [Production Workhorse] | Fast; parallelisable across bootstrap trees | Low–moderate; averages n_estimators trees | High; embarrassing parallelism with out-of-bag evaluation | No — impute first | Moderate (ensemble of base trees; OOB and feature importance) | estimator, n_estimators, max_samples, max_features, bootstrap, oob_score |
+| Random Forest | [Production Workhorse] | Moderate (parallelisable across trees) | Low–moderate; averages n_estimators trees | High; embarrasingly parallel, memory O(n_estimators · nodes) | No — impute first | Moderate (impurity / permutation importance) | n_estimators, max_depth, max_features, min_samples_leaf, class_weight |
+| Extra Trees | [Production Workhorse] | Fast (random split thresholds, no sorting) | Low–moderate | High; lower variance than a single tree | No — impute first | Moderate | n_estimators, max_features, min_samples_leaf, class_weight |
 
-$$
-\mathrm{Var}(\hat{f}_{\text{bag}}) = \rho\,\sigma^2 + \frac{1-\rho}{B}\,\sigma^2
-$$
+## Production notes and pitfalls
 
-The second term vanishes as $B$ grows, but the $\rho$ term does not: **decorrelating trees is as important as averaging many of them**.
+- Single CART overfits and has much lower ROC-AUC than ensembles; Random Forest is the strongest overall on this split.
+- Impurity feature importance is biased toward high-cardinality features; use permutation importance for production decisions.
+- Tree ensembles are robust to monotone feature transforms and outliers, but they extrapolate poorly outside the training target range.
 
-### 1.2b Bagging variants: Pasting, Random Patches and Random Subspaces
-
-The benchmark separates three classic ways to decorrelate base trees using `BaggingClassifier`:
-
-| Variant | Rows per learner | Features per learner | `bootstrap` | `max_samples` | `max_features` | Notes |
-|---|---|---|---|---|---|---|
-| **Bagging** | bootstrap resample (duplicates allowed) | all | `True` | `1.0` | `1.0` | Classic Breiman bagging; OOB score available |
-| **Pasting** | random subset without replacement | all | `False` | `0.8` | `1.0` | Avoids duplicate rows; no OOB estimate |
-| **Random Patches** | bootstrap resample | random feature subset | `True` | `0.6` | `0.6` | Samples both rows and features per learner |
-| **Random Subspaces** | all rows | random feature subset without replacement | `False` | `1.0` | `0.6` | Keeps rows fixed and decorrelates through features |
-
-For each learner the base estimator is the same shallow pruned CART tree (`max_depth=8`, `min_samples_leaf=10`, `class_weight="balanced"`); only the sampling scheme changes. Random Patches is especially useful on wide datasets with many correlated features, while Random Subspaces isolates feature-group diversity. Bagging and Pasting reduce variance through row resampling; feature subsampling lowers the tree correlation $\rho$ in the variance formula above.
-
-### 1.3 Random Forest
-
-Random Forest averages deep, low-bias trees on bootstrap samples and, at each split, only considers a random subset of $m \le p$ features. Because split randomisation decorrelates trees, $\rho$ decreases, and variance drops substantially. The benchmark uses `n_estimators=300`, `max_features="sqrt"`, `min_samples_leaf=2`, `class_weight="balanced_subsample"`.
-
-- No pruning is needed: averaging hundreds of deep trees removes the variance.
-- Predictions: mean of per-tree class probabilities (`soft vote`), giving smooth scores and usable ROC-AUC.
-- Out-of-bag (OOB) samples (~36.8% of rows per tree are never drawn) allow an honest internal error estimate without a separate validation split.
-- Feature importance is available as mean impurity decrease (MDI), though permutation importance and SHAP are preferable when features hold unequal cardinality.
-
-### 1.4 Extremely Randomized Trees (Extra Trees)
-
-Extra Trees pushes randomisation further:
-1. Use the **entire** training set (no bootstrap).
-2. For each candidate split, pick a **random threshold** for each of the $m$ selected features.
-3. Choose the best of those random thresholds to split the node.
-
-This removes split-threshold optimization, making training faster and reducing variance further (often with a small increase in bias). The benchmark uses `n_estimators=300`, `max_features="sqrt"`, `min_samples_leaf=2`, `class_weight="balanced_subsample"`.
-
----
-
-## 2. Production status rationale
-
-| Algorithm | Status | Why |
-|---|---|---|
-| Decision Tree (CART, Gini) | `[Foundational]` | Transparent, human-readable risk rules; high variance alone, but the building block of every forest and booster |
-| Bagging Classifier | `[Production Workhorse]` | Strong variance reduction with any base estimator, OOB validation, parallelisable; less specialised than Random Forest when the base learner is a tree |
-| Pasting Classifier | `[Specialized]` | Useful when bootstrap duplicates are undesirable or data are many; loses OOB estimates and needs larger `n_estimators` for variance reduction |
-| Random Patches (Bagging) | `[Specialized]` | Decorrelates learners on wide/noisy feature spaces by sampling rows and features; extra sampling hyperparameters need tuning |
-| Random Subspaces (Bagging) | `[Specialized]` | Good when many correlated features dominate splits; needs enough trees to cover low-variance feature views |
-| Random Forest | `[Production Workhorse]` | Strong low-tuning baseline, robust to outliers and scaling, handles mixed features and missing values (with imputation), parallel training |
-| Extra Trees | `[Production Workhorse]` | Faster to train, lower variance on noisy data, often competitive with Random Forest |
-
----
-
-## 3. Trade-off comparison
-
-| Algorithm | Status | Training speed | Inference latency | Scalability | Missing values | Interpretability | Key hyperparameters |
-|---|---|---|---|---|---|---|---|
-| Decision Tree (CART, Gini) | [Foundational] | Very fast | Microseconds | High; needs sorting $O(n\log n)$ per feature | No (sklearn) — impute first | Very high (full rule path) | `criterion`, `max_depth`, `min_samples_leaf`, `ccp_alpha`, `class_weight` |
-| Bagging Classifier | [Production Workhorse] | Fast (parallel across base learners) | Low–moderate (average over $B$) | High; $O(B \cdot \text{base cost})$ | No — impute first | Moderate (ensemble; OOB score) | `estimator`, `n_estimators`, `max_samples`, `max_features`, `bootstrap`, `oob_score` |
-| Pasting Classifier | [Specialized] | Fast (parallel across base learners) | Low–moderate (average over $B$) | High; no bootstrap duplicates | No — impute first | Moderate | `estimator`, `n_estimators`, `max_samples`, `max_features`, `bootstrap=False` |
-| Random Patches (Bagging) | [Specialized] | Fast; smaller row/feature samples | Low–moderate | High; extra decorrelation for wide data | No — impute first | Moderate | `max_samples`, `max_features`, `bootstrap`, `bootstrap_features`, `n_estimators` |
-| Random Subspaces (Bagging) | [Specialized] | Fast; random feature subsets | Low–moderate | High; suited to many correlated features | No — impute first | Moderate | `max_features`, `bootstrap_features=False`, `bootstrap=False`, `n_estimators` |
-| Random Forest | [Production Workhorse] | Fast (parallel across trees) | Low–moderate (sum over trees) | Excellent; $O(n\,m\,B\log n)$ | No (sklearn) — impute first | Moderate (MDI / permutation / SHAP) | `n_estimators`, `max_depth`, `max_features`, `min_samples_leaf`, `class_weight` |
-| Extra Trees | [Production Workhorse] | Faster than RF (random thresholds) | Low–moderate | Excellent | No — impute first | Moderate (MDI / SHAP) | `n_estimators`, `max_features`, `min_samples_leaf`, `class_weight` |
-
----
-
-## 4. Benchmark design
-
-- **Dataset:** Synthetic Credit Default (6,000 × 12, ~8% defaults, numeric + categorical features, ~1.5% missing numeric values).
-- **Split:** stratified 80/20 (`RANDOM_STATE = 42`).
-- **Preprocessing:** median impute numeric, most-frequent impute + `OneHotEncoder(handle_unknown="ignore")` for categoricals, inside each `Pipeline`; trees are scale-invariant, so no scaling step.
-- **Imbalance handling:** `class_weight="balanced"` for trees; `balanced_subsample` for forests.
-- **Metrics:** accuracy, precision, recall, F1, specificity, ROC-AUC, PR-AUC, log-loss, Brier, fit/predict time.
-
-| Algorithm | Key settings |
-|---|---|
-| Decision Tree (CART, Gini) | `criterion="gini"`, `max_depth=6`, `min_samples_leaf=25`, `class_weight="balanced"` |
-| Bagging Classifier | 150 base trees (`max_depth=8`, `min_samples_leaf=10`, balanced), `max_samples=1.0`, `max_features=1.0`, `bootstrap=True`, `oob_score=True` |
-| Pasting Classifier | 150 base trees, `max_samples=0.8`, `max_features=1.0`, `bootstrap=False` |
-| Random Patches (Bagging) | 150 base trees, `max_samples=0.6`, `max_features=0.6`, `bootstrap=True`, `bootstrap_features=True` |
-| Random Subspaces (Bagging) | 150 base trees, `max_samples=1.0`, `max_features=0.6`, `bootstrap=False`, `bootstrap_features=False` |
-| Random Forest | 300 trees, `max_features="sqrt"`, `min_samples_leaf=5`, `class_weight="balanced_subsample"` |
-| Extra Trees | 300 trees, `max_features="sqrt"`, `min_samples_leaf=5`, `class_weight="balanced"` |
-
----
-
-## 5. Run it
+## Reproducing this module
 
 ```bash
-python 04_trees_and_bagging/pipeline.py
+.venv/bin/python 04_trees_and_bagging/pipeline.py
+jupyter nbconvert --to notebook --execute 04_trees_and_bagging/notebook.ipynb --output /tmp/04_trees_and_bagging.ipynb
 ```
 
-Artifacts:
+Artifacts under `artifacts/04_trees_and_bagging/`:
 
-```text
-artifacts/04_trees_and_bagging/
-├── benchmark.csv
-├── models.joblib
-├── metadata.json
-├── predictions.csv
-├── feature_importance.csv     # Random Forest MDI importance
-└── plots/
-    ├── roc_pr.png
-    ├── calibration.png
-    ├── feature_importance.png
-    └── confusion_random_forest.png
-```
+- `benchmark.csv`
+- `models.joblib`
+- `metadata.json`
+- `predictions.csv` and `feature_importance.csv`
+- `plots/roc_pr.png`, `plots/calibration.png`, `plots/confusion_random_forest.png`, `plots/feature_importance.png`
 
-Live prediction defaults to **Random Forest** and accepts the 12 credit-applicant fields.
+## Notebook walkthrough
 
----
+The notebook reruns the four-model benchmark, plots primary/secondary metrics and speed, and displays the ROC/PR, calibration, confusion and feature-importance plots.
 
-## 6. What to look for
-
-- **Bias–variance in action:** the single tree is interpretable but noticeably worse in PR-AUC than the ensembles. Bagging, Pasting and their random-feature variants use shallower base trees and trade some variance reduction for decorrelation; Random Forest and Extra Trees remain the strongest general-purpose choices here (Random Forest ROC-AUC ≈ 0.797, Extra Trees ≈ 0.782), with single CART ≈ 0.735. The bagging variants land between, and their relative order depends on how much feature sampling/bootstrapping helps the correlated credit features.
-- **Imbalance:** accuracy is misleading at 8% positives (predicting "no default" gives 92% accuracy). Focus on PR-AUC, recall and the confusion matrix.
-- **Feature importance:** `loan_amount`, `credit_score`, `debt_to_income` and `utilization` dominate the Random Forest's MDI importance. MDI is biased toward high-cardinality/continuous features, so treat it as a screening tool.
-- **Tuning knobs:** `max_depth` for single trees (`2–10`), `min_samples_leaf` and `max_features` for forests. Deeper trees trade bias for variance; forests mostly benefit from more trees and shallower leaves.
-
----
-
-## 7. Notebook
-
-`notebook.ipynb` walks through EDA (class balance, missingness, feature distributions), preprocessing inspection, the seven-model benchmark (single CART, Bagging, Pasting, Random Patches, Random Subspaces, Random Forest, Extra Trees), ROC/PR curves and reliability diagram, feature-importance analysis, confusion matrix and threshold trade-offs for Random Forest, and a depth/leaf sensitivity experiment for single trees.
+Every artifact is regenerated by `pipeline.py`, and the Streamlit workbench (`streamlit run app.py`) can load the module, show trade-offs and benchmark tables, and score live inputs when a live schema exists.

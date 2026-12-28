@@ -38,71 +38,64 @@ MODULES: dict[str, dict[str, str]] = {
         "tag": "01",
         "icon": "📐",
         "title": "Linear & Generalized Linear Models",
-        "short": "OLS · Polynomial · Ridge · Lasso · ElasticNet · Huber · SGD · Bayesian Ridge · ARD · Quantile · Logistic · Softmax · Poisson · Tweedie",
-        "description": "Transparent linear, robust, penalized and GLM baselines for regression, classification, counts and insurance severity.",
+        "short": "OLS · Polynomial · Ridge · Lasso · ElasticNet · SGD · Logistic · Softmax",
+        "description": "Transparent linear, regularized and stochastic-gradient baselines for regression and classification.",
     },
     "02_probabilistic_and_margin": {
         "tag": "02",
         "icon": "🎯",
         "title": "Probabilistic & Margin-Based Classifiers",
-        "short": "Gaussian / Multinomial / Complement NB · LDA / QDA · Linear / RBF / Poly SVM · Gaussian Process · LinearSVR / SVR",
-        "description": "Generative Bayes baselines, maximum-margin kernel machines and Bayesian Gaussian processes on breast-cancer diagnosis.",
+        "short": "LDA · Linear / RBF / Poly SVM · LinearSVR / SVR",
+        "description": "Linear discriminant analysis, maximum-margin kernel machines and SVM regression on breast-cancer diagnosis and California Housing.",
     },
     "03_instance_and_neighbor_models": {
         "tag": "03",
         "icon": "🧭",
         "title": "Instance-Based & Neighbourhood Models",
-        "short": "KNN Classifier / Regressor · Radius Neighbors · KDE",
-        "description": "Lazy local-similarity learners, radius-based classification and non-parametric density estimation.",
+        "short": "KNN Classifier · KNN Regressor",
+        "description": "Lazy local-similarity learners for classification and regression.",
     },
     "04_trees_and_bagging": {
         "tag": "04",
         "icon": "🌳",
         "title": "Decision Trees & Bagging Ensembles",
-        "short": "CART (Gini) · Bagging · Pasting · Random Patches · Random Subspaces · Random Forest · Extra Trees",
+        "short": "CART (Gini) · Bagging · Random Forest · Extra Trees",
         "description": "From interpretable recursive partitioning to variance-reducing bootstrap aggregation on credit default.",
     },
-    "05_gradient_boosting_production": {
+    "05_gradient_boosting": {
         "tag": "05",
         "icon": "🚀",
-        "title": "Production Gradient Boosting & SHAP",
-        "short": "[MODERN CORE] AdaBoost · GradientBoosting · HistGradientBoosting · XGBoost · LightGBM · CatBoost · SHAP",
-        "description": "The production tabular stack on imbalanced card-fraud data, with global TreeSHAP explanations.",
+        "title": "Gradient Boosting & AdaBoost",
+        "short": "AdaBoost · GradientBoosting · XGBoost",
+        "description": "The core boosting family on imbalanced card-fraud data, with feature importance diagnostics.",
     },
     "06_clustering_and_segmentation": {
         "tag": "06",
         "icon": "🔵",
         "title": "Clustering & Customer Segmentation",
-        "short": "K-Means · MiniBatch K-Means · GMM · Bayesian GMM · MeanShift · BIRCH · Affinity Propagation · DBSCAN · HDBSCAN · Spectral · OPTICS · Hierarchical · Fuzzy C-Means",
-        "description": "Centroid, mixture, density, spectral, ordering and fuzzy partitions compared with internal validity metrics.",
+        "short": "K-Means · Gaussian Mixture · DBSCAN · Agglomerative",
+        "description": "Centroid, mixture, density and hierarchical partitions compared with internal validity metrics.",
     },
     "07_dimensionality_and_manifolds": {
         "tag": "07",
         "icon": "🧬",
         "title": "Dimensionality Reduction & Manifold Learning",
-        "short": "PCA · Incremental / Kernel PCA · Truncated SVD · FastICA · Factor Analysis · NMF · PLS · Isomap · LLE · Classical MDS · Gaussian RP · t-SNE · UMAP · Mutual Info",
-        "description": "Linear, latent-factor, kernel, sparse, neighbourhood and information-theoretic projections of 30-dimensional cancer features.",
+        "short": "PCA · Kernel PCA · Isomap · LLE · Classical MDS · t-SNE",
+        "description": "Linear, kernel and neighbourhood projections of 30-dimensional cancer features.",
     },
     "08_anomaly_and_association": {
         "tag": "08",
         "icon": "🕵️",
         "title": "Anomaly Detection & Association Rules",
-        "short": "Isolation Forest · One-Class SVM · LOF · Elliptic Envelope · Apriori · FP-Growth",
+        "short": "Isolation Forest · One-Class SVM · LOF · Elliptic Envelope · Apriori",
         "description": "Unsupervised outlier detectors alongside frequent-itemset mining and association-rule ranking.",
     },
-    "09_time_series_forecasting": {
-        "tag": "09",
-        "icon": "📈",
-        "title": "Time-Series Forecasting",
-        "short": "ARIMA · SARIMAX · Holt-Winters · Theta · Croston · Prophet · Lag-Feature LightGBM",
-        "description": "Classical state-space, exponential smoothing and Theta against Prophet and recursive gradient-boosted lag features.",
-    },
-    "10_calibration_and_meta_ensembles": {
+    "10_meta_ensembles": {
         "tag": "10",
         "icon": "⚖️",
-        "title": "Calibration, Meta-Ensembles & Conformal Prediction",
-        "short": "[MODERN CORE] Stacking · Soft / Hard Voting · Platt / Isotonic / Beta · Conformal sets & intervals · CQR",
-        "description": "Meta-ensembles, reliability calibration judged by Brier score, and distribution-free conformal prediction.",
+        "title": "Meta-Ensembles: Stacking & Voting",
+        "short": "Stacking · Soft Voting · Hard Voting",
+        "description": "Combine heterogeneous base learners through out-of-fold stacking and probability/label voting.",
     },
     "11_deep_learning_and_rl": {
         "tag": "11",
@@ -112,7 +105,6 @@ MODULES: dict[str, dict[str, str]] = {
         "description": "Keras/TensorFlow neural networks for tabular, image, sequence and generative tasks plus tabular Q-learning and a Deep Q-Network on a gridworld.",
     },
 }
-
 LIVE_MODELS: dict[str, list[str]] = {
     "01_linear_and_glm_models": ["Logistic Regression", "SGD Classifier"],
     "02_probabilistic_and_margin": [
@@ -120,37 +112,21 @@ LIVE_MODELS: dict[str, list[str]] = {
         "Linear SVM",
         "Polynomial SVM",
         "Linear Discriminant Analysis",
-        "Quadratic Discriminant Analysis",
-        "Gaussian Naive Bayes",
-        "Multinomial Naive Bayes",
-        "Complement Naive Bayes",
-        "Gaussian Process Classifier",
     ],
-    "03_instance_and_neighbor_models": ["KNN Classifier", "Radius Neighbors"],
-    "04_trees_and_bagging": ["Random Forest", "Extra Trees", "Decision Tree (CART, Gini)", "Bagging Classifier", "Pasting Classifier", "Random Patches (Bagging)", "Random Subspaces (Bagging)"],
-    "05_gradient_boosting_production": ["AdaBoost", "GradientBoosting", "HistGradientBoosting", "XGBoost", "LightGBM", "CatBoost"],
-    "06_clustering_and_segmentation": ["K-Means", "MiniBatch K-Means", "Gaussian Mixture", "Bayesian Gaussian Mixture", "MeanShift", "BIRCH", "Affinity Propagation", "Fuzzy C-Means"],
+    "03_instance_and_neighbor_models": ["KNN Classifier"],
+    "04_trees_and_bagging": ["Random Forest", "Extra Trees", "Decision Tree (CART, Gini)", "Bagging Classifier"],
+    "05_gradient_boosting": ["AdaBoost", "GradientBoosting", "XGBoost"],
+    "06_clustering_and_segmentation": ["K-Means", "Gaussian Mixture"],
     "07_dimensionality_and_manifolds": [
         "PCA + Logistic Regression",
-        "Incremental PCA + Logistic Regression",
         "Kernel PCA + Logistic Regression",
-        "Truncated SVD + Logistic Regression",
-        "UMAP + Logistic Regression",
-        "Mutual Info + Logistic Regression",
-        "FastICA + Logistic Regression",
-        "Factor Analysis + Logistic Regression",
-        "NMF + Logistic Regression",
-        "PLS Regression + Logistic Regression",
         "Isomap + Logistic Regression",
         "Locally Linear Embedding (LLE) + Logistic Regression",
-        "Gaussian Random Projection + Logistic Regression",
     ],
     "08_anomaly_and_association": ["Isolation Forest", "One-Class SVM", "Local Outlier Factor", "Elliptic Envelope"],
-    "09_time_series_forecasting": ["LightGBM Forecaster"],
-    "10_calibration_and_meta_ensembles": ["Stacking", "Soft Voting", "Hard Voting", "Platt Calibration", "Isotonic Calibration", "Beta Calibration"],
+    "10_meta_ensembles": ["Stacking", "Soft Voting", "Hard Voting"],
     "11_deep_learning_and_rl": ["MLP Classifier"],
 }
-
 STATUS_COLORS = {
     "[Production Workhorse]": "#2563eb",
     "[Specialized]": "#7c3aed",
@@ -308,7 +284,7 @@ st.markdown(
     <div class="hero">
       <h1>{info['icon']} ML-Foundry · {info['title']}</h1>
       <p>{info['description']}</p>
-      <span class="pill">Module {info['tag']} / 11</span>
+      <span class="pill">Module {info['tag']} / 10</span>
       <span class="pill">{metadata.get('task', 'machine learning')}</span>
       <span class="pill">{len(benchmark)} benchmark rows</span>
       <span class="pill">RANDOM_STATE = 42</span>
@@ -371,31 +347,6 @@ with tab_overview:
         st.markdown("")
         st.info(metadata.get("notes", "No notes provided."))
 
-    if module_name == "10_calibration_and_meta_ensembles":
-        st.markdown('<div class="section-title">Conformal prediction summary</div>', unsafe_allow_html=True)
-        conformal = metadata.get("conformal", {})
-        cc = st.columns(4)
-        cc[0].metric("Target coverage", f"{conformal.get('target_coverage', 0.9):.0%}")
-        cc[1].metric("Classification coverage", f"{conformal.get('classification_coverage', float('nan')):.1%}")
-        cc[2].metric("Avg. set size", format_number(conformal.get("classification_avg_set_size")))
-        cc[3].metric("Regression coverage", f"{conformal.get('regression_coverage', float('nan')):.1%}")
-        st.caption(f"Regression average interval width: {format_number(conformal.get('regression_avg_width'))} · alpha = {conformal.get('alpha', 0.1)}")
-    if module_name == "05_gradient_boosting_production":
-        st.markdown('<div class="section-title">TreeSHAP — top features</div>', unsafe_allow_html=True)
-        shap_imp = pd.DataFrame(metadata.get("shap_importance", []))
-        if len(shap_imp):
-            shap_imp["feature"] = shap_imp["feature"].str.replace("num__", "", regex=False).str.replace("cat__", "", regex=False)
-            fig = px.bar(
-                shap_imp.head(15).sort_values("mean_abs_shap"),
-                x="mean_abs_shap",
-                y="feature",
-                orientation="h",
-                color_discrete_sequence=["#2563eb"],
-                labels={"mean_abs_shap": "Mean |SHAP value|", "feature": ""},
-                title=f"Global feature attribution — {metadata.get('shap_model', 'best model')}",
-            )
-            fig.update_layout(height=470, margin=dict(l=10, r=10, t=50, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-            st.plotly_chart(fig, width="stretch")
 
 with tab_bench:
     if len(valid_metric):
@@ -435,15 +386,6 @@ with tab_bench:
         dl3.download_button("⬇️ predictions.csv", (ARTIFACT_ROOT / module_name / "predictions.csv").read_bytes(), file_name=f"{module_name}_predictions.csv", mime="text/csv", width="stretch")
 
     extras_written = False
-    if module_name == "05_gradient_boosting_production":
-        st.markdown('<div class="section-title">SHAP explainability</div>', unsafe_allow_html=True)
-        shap_imp = pd.DataFrame(metadata.get("shap_importance", []))
-        if len(shap_imp):
-            shap_imp["feature"] = shap_imp["feature"].str.replace("num__", "", regex=False).str.replace("cat__", "", regex=False)
-            st.dataframe(shap_imp.rename(columns={"mean_abs_shap": "mean_abs_shap"}).style.format({"mean_abs_shap": "{:.5f}"}), width="stretch", hide_index=True)
-            extras_written = True
-        if metadata.get("shap_error"):
-            st.warning(f"SHAP fallback note: {metadata['shap_error']}")
     if module_name == "08_anomaly_and_association":
         st.markdown('<div class="section-title">Top association rules</div>', unsafe_allow_html=True)
         for rule_name, rows in metadata.get("top_rules", {}).items():
@@ -452,20 +394,6 @@ with tab_bench:
             if len(rules):
                 st.dataframe(rules.style.format({"support": "{:.4f}", "confidence": "{:.4f}", "lift": "{:.3f}"}), width="stretch", hide_index=True)
                 extras_written = True
-    if module_name == "10_calibration_and_meta_ensembles":
-        st.markdown('<div class="section-title">Platt vs Isotonic vs Beta calibration (Brier score / log-loss)</div>', unsafe_allow_html=True)
-        calib = pd.DataFrame(metadata.get("calibration_comparison", []))
-        if len(calib):
-            st.dataframe(calib.style.format({c: "{:.4f}" for c in calib.select_dtypes("number").columns}), width="stretch", hide_index=True)
-            extras_written = True
-        conformal = metadata.get("conformal", {})
-        st.markdown(
-            f"**Conformal:** alpha={conformal.get('alpha')} · classification coverage={format_number(conformal.get('classification_coverage'))} "
-            f"(target {format_number(conformal.get('target_coverage'))}) · avg set size={format_number(conformal.get('classification_avg_set_size'))} · "
-            f"regression coverage={format_number(conformal.get('regression_coverage'))} · avg width={format_number(conformal.get('regression_avg_width'))} · "
-            f"CQR coverage={format_number(conformal.get('cqr_coverage'))} · CQR avg width={format_number(conformal.get('cqr_avg_width'))}"
-        )
-
     st.markdown('<div class="section-title">Diagnostic plots</div>', unsafe_allow_html=True)
     plot_dir = ARTIFACT_ROOT / module_name / "plots"
     plot_files = sorted(plot_dir.glob("*.png")) if plot_dir.exists() else []
@@ -479,11 +407,11 @@ with tab_bench:
     else:
         st.caption("No diagnostic plots have been written for this module.")
     if not extras_written:
-        st.caption("Additional module-specific tables appear here when available (SHAP, association rules, calibration comparisons).")
+        st.caption("Additional module-specific tables appear here when available (for example association rules).")
 
 with tab_live:
     st.markdown('<div class="section-title">Live prediction form</div>', unsafe_allow_html=True)
-    st.caption("Inputs are validated by the form; the saved sklearn / statsmodels pipeline performs preprocessing exactly as during training.")
+    st.caption("Inputs are validated by the form; the saved sklearn pipeline performs preprocessing exactly as during training.")
     live_options = [m for m in LIVE_MODELS.get(module_name, []) if m in models]
     default_model = metadata.get("default_model", live_options[0] if live_options else None)
     if live_options:
@@ -551,18 +479,10 @@ with tab_live:
             st.markdown('<div class="section-title">Result</div>', unsafe_allow_html=True)
             metric_cols = st.columns(4)
             metric_cols[0].metric("Decision", label)
-            if task == "time_series":
-                metric_cols[1].metric("Next-day forecast", format_number(details.get("forecast", [{}])[0].get("forecast", prediction)))
-                metric_cols[2].metric("Mean daily forecast", format_number(details.get("mean_forecast")))
-                metric_cols[3].metric("Horizon total", format_number(details.get("total_forecast")))
-            elif task == "clustering":
+            if task == "clustering":
                 metric_cols[1].metric("Cluster ID", str(prediction))
                 if "distance_to_centroid" in details:
                     metric_cols[2].metric("Distance to centroid", format_number(details["distance_to_centroid"]))
-                metric_cols[3].metric("Model", selected_model)
-            elif task == "density_estimation":
-                metric_cols[1].metric("Log density", format_number(prediction))
-                metric_cols[2].metric("Density", format_number(details.get("density")))
                 metric_cols[3].metric("Model", selected_model)
             elif probability is not None:
                 metric_cols[1].metric("Probability / confidence", f"{float(probability):.2%}")
@@ -572,22 +492,6 @@ with tab_live:
             else:
                 metric_cols[1].metric("Prediction", format_number(prediction))
                 metric_cols[2].metric("Model", selected_model)
-
-            if details.get("conformal_set") is not None:
-                st.markdown("**Conformal prediction set**")
-                set_labels = details.get("conformal_set_labels", [str(x) for x in details["conformal_set"]])
-                chips = " ".join(f"<span class='pill' style='background:#dbeafe;color:#1e3a8a;border:1px solid #93c5fd'>{lab}</span>" for lab in set_labels) or "<i>empty set</i>"
-                st.markdown(chips, unsafe_allow_html=True)
-                st.caption(f"Set size: {details.get('conformal_set_size')} · alpha = {details.get('conformal_alpha')} · finite-sample quantile threshold q̂ = {format_number(details.get('conformal_q_hat'))}")
-
-            if task == "time_series" and details.get("forecast"):
-                fc = pd.DataFrame(details["forecast"])
-                fc["date"] = pd.to_datetime(fc["date"])
-                fig = px.line(fc, x="date", y="forecast", markers=True, title=f"Recursive LightGBM forecast — next {details.get('horizon')} days", labels={"date": "Date", "forecast": "Forecast"})
-                fig.update_traces(line_color="#2563eb", line_width=2.4)
-                fig.update_layout(height=380, margin=dict(l=10, r=10, t=50, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-                st.plotly_chart(fig, width="stretch")
-                st.dataframe(fc.style.format({"forecast": "{:.3f}"}), width="stretch", hide_index=True)
 
             if details.get("membership"):
                 mem = pd.DataFrame([{"cluster": k, "membership": v} for k, v in details["membership"].items()])
